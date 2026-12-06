@@ -19,6 +19,7 @@ Work agreed for later, with what is known so far. An item here is not a specific
 | 13 | The Workload API socket as a trust source of the command (`--spiffe-socket`) | 2026-11-19 | Not started; it links gRPC into the command; see §7 |
 | 14 | `sslmode` variants of `postgresql` (`require`, `verify-ca`), and a login check | 2026-11-19 | Not started; see §7 |
 | 15 | A PostgreSQL with TLS and a SPIRE server in the netcheck lab | 2026-11-19 | Not started; ligo's lab covers both for now; see §7 |
+| 16 | An expected outcome per check, `expect: open` or `expect: close`, so that a bundle can prove that a flow is blocked | 2026-12-06 | Not started; wanted soon (devstack-mcp-server drops its wrapper script for it); see §8 |
 
 ## 4. Environment variables in bundle locations
 
@@ -69,3 +70,34 @@ Decided in the spec of the hooks and the `postgresql` and `spire` checks (`.spec
 - **`--spiffe-socket` (item 13).** The command takes a trust bundle file only. The Workload API source (`workloadapi.NewBundleSource`) needs gRPC and protobuf, which the command does not link today; programs that have it give it through `spire.WithSource`. To decide: link it into the command, or build a second binary.
 - **`postgresql` beyond the handshake (item 14).** Only `verify-full` is checked. `sslmode=require` (encryption without verification) and `verify-ca` are `TLSOptions` the library already has; the command has no way to set them, and a check that logs in and runs `SELECT 1` would need a credential, which T-V3 rules out for now.
 - **The lab (item 15).** `nc-servers` has no PostgreSQL with TLS and no SPIRE server; the two checks are tested with fakes and, for real, by ligo's lab through `flowcheck`.
+
+## 8. An expected outcome per check
+
+**Why.** A check that must fail is how a firewall, a security group or a network policy is proved: the flow the layout does not allow must not work. netcheck has no notion of it: a bundle passes only when every check connects, and exits 2 otherwise. A user who wants to prove "web reaches the application on 9000 and the database does not" needs two bundles and a script that inverts the verdict of the second. devstack-mcp-server (`test/lab/netcheck/check-flows.sh`, a shell script over `--format=json` and `jq`) is the first one to need it, and wants to drop the script.
+
+**Direction (to be confirmed in the spec).** One more key in each check of a bundle file:
+
+```yaml
+checks:
+  - address: 10.0.0.5:9000
+    protocol: tcp
+    expect: open      # the default: the check passes when the target answers
+  - address: 10.0.0.6:5432
+    protocol: tcp
+    expect: close     # the check passes when the target does not answer
+```
+
+`open` is the default and is the value 0 of the field, `close` is 1, so that a bundle that does not set it, and the zero value of the library's field, keep today's behaviour. In the report, the exit status and the JSON the verdict of a check is its outcome compared with what was expected, and the report says which it was (`expect` and the outcome as seen), so that a reader sees a passing "closed" check as what it is.
+
+**Open questions (the point of the item).**
+
+- **What counts as closed.** A security group or a firewall that drops packets makes a connection **time out**. A **refusal** (TCP reset, ICMP port unreachable) means the packet reached the machine and nothing listened there: for the person who wants to prove a flow is blocked, that is a leak of the layout, not a success. The suggested rule is that `expect: close` passes on a timeout and **fails on a refusal**, and that any other error (a name that does not resolve, a network that is not reachable, a refused permission) fails too, with its own message. Whether a refusal should pass has to be decided in the spec, with a second value (`expect: refused`) as the likely answer for those who want it. The check on the host's side (`allow_nets`, `deny_nets`) is never an "outcome": a target the command refuses to probe stays an error under either value.
+- **Retries.** A check that must fail should not retry past its timeout without need: the cost is the time out times the retries. The default of the bundle may need to differ for `close`.
+- **Which protocols.** `tcp` and `udp` are clear (for `udp`, a timeout is how a closed port looks, so a closed UDP check passes whenever there is no answer, which proves little: the spec says so in the manual). `icmp` is clear. `ssh`, `http`, `https`, `tls`, `dtls`, `postgresql`, `spire` also connect first: the same rule applies to the connection; whether a failure after the connection (a bad certificate) counts as "open" is to be decided: the suggestion is yes, since the flow is open, and the other failure is not what `expect: close` is about.
+- **Hooks.** The `AfterAttempt` hooks of item 12 see the outcome as seen, not as expected.
+
+**Threat model to write.** A bundle that sets `expect: close` on a flow that is in fact open must fail visibly, never silently: the verdict and the report name both values. A hostile bundle from a remote place cannot widen the host's networks with it (it does not change `allow_nets` and `deny_nets`). A target that is down looks closed: the documentation says to run the bundle of open flows from the same source first, as devstack-mcp-server's checker does.
+
+**Lab.** A server that drops, a server that refuses and a server that answers, each checked with `open` and with `close`, for every protocol that has a runner.
+
+**On our side.** When it ships, devstack-mcp-server's lab test and `test/lab/netcheck/check-flows.sh` switch to one bundle per machine with `expect`, and the script is deleted.
