@@ -2,6 +2,7 @@ package netcheck
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -32,11 +33,21 @@ func (r icmpRunner) Run(ctx context.Context, c Check, d Defaults) (Detail, error
 	err = pinger.RunWithContext(ctx)
 	stats := pinger.Statistics()
 	detail := Detail{Remote: stats.IPAddr.String(), PacketsSent: stats.PacketsSent, PacketsRecv: stats.PacketsRecv}
-	if err != nil {
+	if err = pingError(err, stats.PacketsSent); err != nil {
 		return detail, fmt.Errorf("pinging %s (is ICMP permitted for this user? see Defaults.Ping.Privileged): %w", redact(c.Address), err)
 	}
 	if stats.PacketsRecv == 0 {
 		return detail, fmt.Errorf("no reply from %s: %d packets sent, 100%% loss", redact(c.Address), stats.PacketsSent)
 	}
 	return detail, nil
+}
+
+// pingError is the error of a ping run. The pinger's timeout is the check's
+// deadline: when the context wins that race, the packets sent are judged by
+// their replies, as on a timeout, and the run is no error.
+func pingError(err error, sent int) error {
+	if errors.Is(err, context.DeadlineExceeded) && sent > 0 {
+		return nil
+	}
+	return err
 }

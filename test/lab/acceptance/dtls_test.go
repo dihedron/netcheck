@@ -47,7 +47,7 @@ func TestDTLSAfterAbandonedHandshakes(t *testing.T) {
 		}
 		reports, code := check(t, dtlsBundle(100))
 		if code != 0 {
-			t.Fatalf("cycle %d: the calm cycle after the abandoned handshakes failed (exit %d): %+v", i, code, reports)
+			t.Fatalf("cycle %d: the calm cycle after the abandoned handshakes failed (exit %d): %s", i, code, asJSON(reports))
 		}
 	}
 }
