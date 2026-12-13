@@ -1,9 +1,12 @@
 package netcheck
 
 import (
+	"context"
 	"crypto/x509"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -120,6 +123,41 @@ func TestHTTPCredentialsDoNotLeak(t *testing.T) {
 	wantFailed(t, r)
 	if strings.Contains(r.Err.Error(), "s3cret") || strings.Contains(r.Check.Address, "s3cret") {
 		t.Fatalf("credentials leaked: %v / %s", r.Err, r.Check.Address)
+	}
+}
+
+// AUD-03: percent-encoded credentials (including lowercase hex re-encoded by net/http) never leak.
+func TestHTTPCredentialsEncodedDoNotLeak(t *testing.T) {
+	for name, tc := range map[string]struct {
+		encoded string
+		forbid  []string
+	}{
+		"lowercase slash": {"p%2fss", []string{"p%2fss", "p%2Fss", "p/ss"}},
+		"at sign":         {"p%40ss", []string{"p%40ss", "p@ss"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			addr := "user:" + tc.encoded + "@" + closedPort(t) + "/x"
+			r := httpRun(t, HTTP, addr, nil)
+			wantFailed(t, r)
+			for _, bad := range tc.forbid {
+				if strings.Contains(r.Err.Error(), bad) || strings.Contains(r.Check.Address, bad) {
+					t.Fatalf("leak of %q: err=%v addr=%s", bad, r.Err, r.Check.Address)
+				}
+			}
+			// A runner whose error embeds the normalized URL or decoded password must also be scrubbed.
+			u, _ := url.Parse("http://" + addr)
+			pw, _ := u.User.Password()
+			r2 := RunCheck(t.Context(), Check{Address: addr, Protocol: HTTP, Retries: 1},
+				WithRunner(HTTP, RunnerFunc(func(context.Context, Check, Defaults) (Detail, error) {
+					return Detail{}, errors.New("request " + u.String() + " failed (" + pw + ")")
+				})))
+			wantFailed(t, r2)
+			for _, bad := range tc.forbid {
+				if strings.Contains(r2.Err.Error(), bad) {
+					t.Fatalf("runner error leak of %q: %v", bad, r2.Err)
+				}
+			}
+		})
 	}
 }
 

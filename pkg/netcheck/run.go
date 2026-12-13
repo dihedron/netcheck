@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -244,16 +245,30 @@ type scrubbed struct {
 func (e scrubbed) Error() string { return e.msg }
 func (e scrubbed) Unwrap() error { return e.error }
 
-// scrub removes the user information of the address from the error's text.
+// scrub removes the user information of the address from the error's text,
+// including percent-encoded and decoded variants.
 func scrub(err error, address string) error {
 	if err == nil {
 		return nil
 	}
 	i := strings.LastIndex(address[:authorityEnd(address)], "@")
-	if i < 0 || !strings.Contains(err.Error(), address[:i+1]) {
+	if i < 0 {
 		return err
 	}
-	return scrubbed{err, strings.ReplaceAll(err.Error(), address[:i+1], "")}
+	msg := err.Error()
+	cleaned := strings.ReplaceAll(msg, address[:i+1], "")
+	if u, parseErr := url.Parse("http://" + address); parseErr == nil && u.User != nil {
+		if rawUser := u.User.String(); rawUser != "" {
+			cleaned = strings.ReplaceAll(cleaned, rawUser+"@", "")
+		}
+		if pw, ok := u.User.Password(); ok && pw != "" {
+			cleaned = strings.ReplaceAll(cleaned, pw, "***")
+		}
+	}
+	if cleaned == msg {
+		return err
+	}
+	return scrubbed{err, cleaned}
 }
 
 // builtins returns the runners the core provides.

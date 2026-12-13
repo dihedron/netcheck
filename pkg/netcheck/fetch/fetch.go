@@ -184,11 +184,30 @@ type scrubbed struct {
 func (e scrubbed) Error() string { return e.msg }
 func (e scrubbed) Unwrap() error { return e.error }
 
-// scrub removes the password of the location from the error's text.
+// scrub removes the password of the location from the error's text, in both
+// its percent-encoded URL form and its decoded form.
 func scrub(err error, u *url.URL) error {
-	pw, _ := u.User.Password()
-	if pw == "" || !strings.Contains(err.Error(), pw) {
+	if err == nil || u == nil || u.User == nil {
 		return err
 	}
-	return scrubbed{err, strings.ReplaceAll(err.Error(), pw, "***")}
+	pw, ok := u.User.Password()
+	if !ok || pw == "" {
+		return err
+	}
+	msg := err.Error()
+	cleaned := msg
+	if rawURL := u.String(); rawURL != "" {
+		cleaned = strings.ReplaceAll(cleaned, rawURL, u.Redacted())
+	}
+	if rawUser := u.User.String(); rawUser != "" {
+		cleaned = strings.ReplaceAll(cleaned, rawUser+"@", u.User.Username()+":***@")
+	}
+	if encPW := strings.TrimPrefix(url.UserPassword("", pw).String(), ":"); encPW != "" {
+		cleaned = strings.ReplaceAll(cleaned, encPW, "***")
+	}
+	cleaned = strings.ReplaceAll(cleaned, pw, "***")
+	if cleaned == msg {
+		return err
+	}
+	return scrubbed{err, cleaned}
 }
