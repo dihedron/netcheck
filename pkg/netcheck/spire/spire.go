@@ -65,6 +65,7 @@ func (r *runner) Run(ctx context.Context, c netcheck.Check, _ netcheck.Defaults)
 	if c.Hooks != nil {
 		h = *c.Hooks
 	}
+	own := netcheck.EffectiveHooks(ctx, c).VerifySVID
 	h.VerifyCertificate = func(chain []*x509.Certificate) error {
 		raw := make([][]byte, len(chain))
 		for i, cert := range chain {
@@ -77,8 +78,24 @@ func (r *runner) Run(ctx context.Context, c netcheck.Check, _ netcheck.Defaults)
 		if c.SPIFFEID != "" && got.String() != c.SPIFFEID {
 			return fmt.Errorf("the server presented %s, expected %s", got, c.SPIFFEID)
 		}
+		if own != nil {
+			return verifySVID(own, got.String(), chain)
+		}
 		return nil
 	}
 	c.Hooks = &h
 	return netcheck.TLSHandshake(ctx, netcheck.SPIRE, c)
+}
+
+// verifySVID runs the caller's VerifySVID hook, turning a panic into an error.
+func verifySVID(hook func(string, []*x509.Certificate) error, id string, chain []*x509.Certificate) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("VerifySVID hook panic: %v", p)
+		}
+	}()
+	if err := hook(id, chain); err != nil {
+		return fmt.Errorf("VerifySVID: %w", err)
+	}
+	return nil
 }

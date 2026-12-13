@@ -219,6 +219,8 @@ func TestHookValidation(t *testing.T) {
 		"AfterConnect on ssh":        hookCheck(SSH, "127.0.0.1:22", &Hooks{AfterConnect: yes}, nil),
 		"VerifyCertificate, tcp":     hookCheck(TCP, "127.0.0.1:22", &Hooks{VerifyCertificate: func([]*x509.Certificate) error { return nil }}, nil),
 		"VerifyCertificate on spire": hookCheck(SPIRE, "127.0.0.1:22", &Hooks{VerifyCertificate: func([]*x509.Certificate) error { return nil }}, nil),
+		"VerifySVID on tls":          hookCheck(TLS, "127.0.0.1:22", &Hooks{VerifySVID: func(string, []*x509.Certificate) error { return nil }}, nil),
+		"VerifySVID on tcp":          hookCheck(TCP, "127.0.0.1:22", &Hooks{VerifySVID: func(string, []*x509.Certificate) error { return nil }}, nil),
 		"AfterHandshake, dtls":       hookCheck(DTLS, "127.0.0.1:22", &Hooks{AfterHandshake: func(context.Context, tls.ConnectionState) error { return nil }}, nil),
 		"spiffe_id on tls":           {Address: "127.0.0.1:22", Protocol: TLS, SPIFFEID: "spiffe://example.org/x"},
 	} {
@@ -229,11 +231,26 @@ func TestHookValidation(t *testing.T) {
 	for name, c := range map[string]Check{
 		"AfterConnect on tcp": hookCheck(TCP, "127.0.0.1:22", &Hooks{AfterConnect: yes}, nil),
 		"BeforeConnect, ssh":  hookCheck(SSH, "127.0.0.1:22", &Hooks{BeforeConnect: func(context.Context, netip.Addr) error { return nil }}, nil),
+		"VerifySVID on spire": hookCheck(SPIRE, "127.0.0.1:22", &Hooks{VerifySVID: func(string, []*x509.Certificate) error { return nil }}, nil),
 		"spiffe_id on spire":  {Address: "127.0.0.1:22", Protocol: SPIRE, SPIFFEID: "spiffe://example.org/x"},
 		"postgresql":          {Address: "127.0.0.1", Protocol: PostgreSQL},
 	} {
 		if err := c.Validate(); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// AUD-05 follow-up: the check's VerifySVID replaces the run's.
+func TestEffectiveHooksVerifySVID(t *testing.T) {
+	run := func(string, []*x509.Certificate) error { return errors.New("run") }
+	own := func(string, []*x509.Certificate) error { return errors.New("own") }
+	cfg := &config{hooks: Hooks{VerifySVID: run}}
+	ctx := context.WithValue(t.Context(), vetKey{}, cfg)
+	if err := EffectiveHooks(ctx, Check{}).VerifySVID("", nil); err == nil || err.Error() != "run" {
+		t.Errorf("run-level VerifySVID: %v", err)
+	}
+	if err := EffectiveHooks(ctx, Check{Hooks: &Hooks{VerifySVID: own}}).VerifySVID("", nil); err == nil || err.Error() != "own" {
+		t.Errorf("check-level VerifySVID: %v", err)
 	}
 }

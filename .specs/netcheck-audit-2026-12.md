@@ -1,7 +1,7 @@
 # Repository Quality Audit (2026-12) and Must-Fix Remediation Spec
 
 - **Version:** 0.3 (2026-12-13)
-- **Status:** Must-fix wave (`AUD-01` to `AUD-11`) implemented on 11 separate branches off `chore/deps-2026-12` and merged together through `integrate/audit-must-fix`. Review follow-ups (open): SPIRE drops a run-level `VerifyCertificate` (AUD-05); AUD-08 duplicate helper and AUD-11 reflection and manual note fixed on `fix/audit-followups-08-11`
+- **Status:** Must-fix wave (`AUD-01` to `AUD-11`) implemented on 11 separate branches off `chore/deps-2026-12` and merged together through `integrate/audit-must-fix` (PR #46). Review follow-ups closed: AUD-05 `VerifySVID` for spire checks (PR #47, design in §4); AUD-08 duplicate helper, AUD-11 reflection replaced by the SSO wrapper and manual note on `verified: false` (PR #48).
 - **Scope:** Full repository audit (`AUD-01` to `AUD-20`); this spec covers the **Must fix** wave (`AUD-01` to `AUD-11`)
 - **Branching:** One branch per finding, named `fix/<ID>-<slug>` (e.g. `fix/AUD-01-http-before-connect`), branched cleanly from `chore/deps-2026-12` (after updating Go 1.27.5, modules, and workflows)
 
@@ -149,6 +149,18 @@ Each finding gets its own branch `fix/AUD-XX-<slug>`, written TDD-first (AGENTS.
 - **Tests first:**
   - PostgreSQL check with run-level `WithHooks(Hooks{AfterConnect: ...})` runs both `SSLRequest` and the run-level hook (and fails if the run-level hook fails).
   - SPIRE check with `VerifyCertificate` behaves per chosen Option A (validation error) or Option B (both SVID verification and caller verifier run, and neither can weaken the other).
+
+#### `AUD-05` follow-up — `fix/AUD-05-spire-verify-svid`
+
+Review of the merged `AUD-05` found that a run-level `VerifyCertificate` (`WithHooks`) is still dropped without notice on `spire` checks: `spire.Runner` installs its own `VerifyCertificate`, which replaces the run's. Decision (the user, 2026-12-13): add a hook of its own for `spire` checks rather than overloading `VerifyCertificate`.
+
+- **API:** a new field `Hooks.VerifySVID func(id string, chain []*x509.Certificate) error`. Plain types only: the core package may not import go-spiffe (`TestImportAllowList`).
+- **Semantics:** called by the `spire` runner after `x509svid.ParseAndVerify` and the `spiffe_id` comparison succeed, with the verified SPIFFE ID and the chain, leaf first. It adds to the SVID verification and never replaces it; an error fails the check. The check's hook replaces the run's, as for `AfterConnect`, `VerifyCertificate` and `AfterHandshake`. A panic fails the check with `VerifySVID hook panic`.
+- **Facts:** `verified` and `verifier` stay as they are today for `spire` checks: the SVID verification decides, the hook can only refuse.
+- **Validation:** `Validate` rejects `VerifySVID` on every protocol but `spire`; `VerifyCertificate` stays rejected on `spire`.
+- **Run-level `VerifyCertificate` on `spire`:** stays not applied, and the documentation says so (`hooks.go`, manual chapter 15) and points to `VerifySVID`, so the behaviour is no longer silent.
+- **Tests first:** run-level and check-level `VerifySVID` run with the verified ID; the check's replaces the run's; an error and a panic fail the check; the hook is not called when SVID verification fails; `Validate` accepts it on `spire` and rejects it on `tls` and `tcp`; `EffectiveHooks` merges it.
+- **Threat model:** closes the remaining part of `T-A4` (no security hook is dropped in silence on `spire`).
 
 #### `AUD-06` — `fix/AUD-06-fetch-json-bom`
 - **Files:** `pkg/netcheck/fetch/fetch.go`, `pkg/netcheck/fetch/fetch_test.go`
