@@ -112,6 +112,35 @@ func TestUDP(t *testing.T) {
 	wantFailed(t, runOne(t, UDP, addr, grace)) // the host answers ICMP port unreachable
 }
 
+// AUD-08: a UDP check whose attempt timeout expires or whose context is
+// cancelled before UDPGrace must not report Passed.
+func TestUDPTimeoutAndCancelDoNotPass(t *testing.T) {
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pc.Close() })
+
+	d := DefaultDefaults()
+	d.UDPGrace = Duration(200 * time.Millisecond)
+	r := RunCheck(t.Context(), Check{Address: pc.LocalAddr().String(), Protocol: UDP, Retries: 1, Timeout: Duration(30 * time.Millisecond)}, WithDefaults(d))
+	if r.Status != Failed || !errors.Is(r.Err, context.DeadlineExceeded) {
+		t.Fatalf("timeout before UDPGrace: got %s (%v), want failed/DeadlineExceeded", r.Status, r.Err)
+	}
+
+	d.UDPGrace = Duration(2 * time.Second)
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() { time.Sleep(50 * time.Millisecond); cancel() }()
+	start := time.Now()
+	r = RunCheck(ctx, Check{Address: pc.LocalAddr().String(), Protocol: UDP, Retries: 1, Timeout: Duration(2 * time.Second)}, WithDefaults(d))
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Fatalf("UDP check took %v after cancellation", took)
+	}
+	if r.Status != Skipped || !errors.Is(r.Err, context.Canceled) {
+		t.Fatalf("cancel during UDPGrace: got %s (%v), want skipped/Canceled", r.Status, r.Err)
+	}
+}
+
 // NC-09: the result depends on whether the host lets us send ICMP.
 func TestICMP(t *testing.T) {
 	r := runOne(t, ICMP, "127.0.0.1")
