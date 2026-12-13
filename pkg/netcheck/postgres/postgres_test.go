@@ -153,6 +153,36 @@ func TestPostgresOwnHook(t *testing.T) {
 	}
 }
 
+// AUD-07: cancelling ctx interrupts SSLRequest wait against a silent peer promptly.
+func TestPostgresCancelReturnsPromptly(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	t.Cleanup(func() { close(done); _ = l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() { <-done; _ = c.Close() }()
+		}
+	}()
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() { time.Sleep(50 * time.Millisecond); cancel() }()
+	start := time.Now()
+	c := netcheck.Check{Address: l.Addr().String(), Protocol: netcheck.PostgreSQL, Retries: 1, Timeout: netcheck.Duration(2 * time.Second)}
+	r := netcheck.RunCheck(ctx, c, netcheck.WithRunner(netcheck.PostgreSQL, Runner()))
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Fatalf("PostgreSQL check took %v after cancellation", took)
+	}
+	if r.Status != netcheck.Skipped || !errors.Is(r.Err, context.Canceled) {
+		t.Fatalf("got %s (%v), want skipped/canceled", r.Status, r.Err)
+	}
+}
+
 func FuzzAnswer(f *testing.F) {
 	for _, b := range []byte("SNE\x00X") {
 		f.Add(b)
