@@ -83,6 +83,22 @@ func callHook(name string, f func() error) (err error) {
 	return f()
 }
 
+// interruptOnCancel sets an immediate deadline on conn if ctx ends before the
+// returned cleanup function runs. Cleanup waits for any running callback to
+// finish so callers can safely reset the deadline or reuse conn without races.
+func interruptOnCancel(ctx context.Context, conn net.Conn) func() {
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		_ = conn.SetDeadline(time.Now())
+		close(done)
+	})
+	return func() {
+		if !stop() {
+			<-done
+		}
+	}
+}
+
 // afterConnect runs the AfterConnect hook on a new connection, within the
 // attempt's deadline, which it leaves off the connection afterwards.
 func afterConnect(ctx context.Context, h Hooks, conn net.Conn) error {
@@ -92,8 +108,13 @@ func afterConnect(ctx context.Context, h Hooks, conn net.Conn) error {
 	if dl, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(dl)
 	}
+	stop := interruptOnCancel(ctx, conn)
 	err := callHook("AfterConnect", func() error { return h.AfterConnect(ctx, conn) })
+	stop()
 	_ = conn.SetDeadline(time.Time{})
+	if err == nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
 	return err
 }
 

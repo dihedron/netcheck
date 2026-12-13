@@ -28,6 +28,7 @@ func (r sshRunner) Run(ctx context.Context, c Check, _ Defaults) (Detail, error)
 	if dl, ok := ctx.Deadline(); ok {
 		_ = raw.SetDeadline(dl)
 	}
+	defer interruptOnCancel(ctx, raw)()
 	// the library does not expose the server's version string unless the
 	// authentication succeeds, so the first line the server sends is kept
 	conn := &bannerConn{Conn: raw}

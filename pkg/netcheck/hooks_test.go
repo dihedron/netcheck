@@ -50,6 +50,40 @@ func TestHookAfterConnect(t *testing.T) {
 	}
 }
 
+// AUD-07: cancelling ctx interrupts a blocked AfterConnect read promptly.
+func TestAfterConnectCancelReturnsPromptly(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	t.Cleanup(func() { close(done); _ = l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() { <-done; _ = c.Close() }()
+		}
+	}()
+	h := &Hooks{AfterConnect: func(_ context.Context, c net.Conn) error {
+		var b [1]byte
+		_, err := c.Read(b[:])
+		return err
+	}}
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() { time.Sleep(50 * time.Millisecond); cancel() }()
+	start := time.Now()
+	r := RunCheck(ctx, Check{Address: l.Addr().String(), Protocol: TCP, Retries: 1, Timeout: Duration(2 * time.Second), Hooks: h})
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Fatalf("AfterConnect took %v after cancellation", took)
+	}
+	if r.Status != Skipped || !errors.Is(r.Err, context.Canceled) {
+		t.Fatalf("got %s (%v), want skipped/canceled", r.Status, r.Err)
+	}
+}
+
 // NV-2
 func TestHookVerifyCertificate(t *testing.T) {
 	ca := newCA(t)
