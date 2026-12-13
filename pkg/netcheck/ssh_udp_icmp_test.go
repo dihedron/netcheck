@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"strings"
@@ -165,4 +166,24 @@ func TestICMPFailures(t *testing.T) {
 		t.Errorf("no reply: got %q, want a message about loss", r.Err)
 	}
 	wantFailed(t, runOne(t, ICMP, "no-such-host.invalid")) // a bad address is an error, not a panic
+}
+
+func TestPingError(t *testing.T) {
+	other := errors.New("permission denied")
+	for _, c := range []struct {
+		err  error
+		sent int
+		want error
+	}{
+		{nil, 1, nil},
+		{context.DeadlineExceeded, 2, nil}, // judged by the replies
+		{fmt.Errorf("run: %w", context.DeadlineExceeded), 1, nil}, // wrapped
+		{context.DeadlineExceeded, 0, context.DeadlineExceeded},   // nothing sent: an error
+		{context.Canceled, 3, context.Canceled},                   // cancelled: an error
+		{other, 1, other},
+	} {
+		if got := pingError(c.err, c.sent); !errors.Is(got, c.want) || (c.want == nil) != (got == nil) {
+			t.Errorf("pingError(%v, %d) = %v, want %v", c.err, c.sent, got, c.want)
+		}
+	}
 }
