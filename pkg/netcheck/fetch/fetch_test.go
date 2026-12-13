@@ -248,27 +248,30 @@ func TestCredentialsNeverLeakEncoded(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected an error")
 			}
-			for _, bad := range tc.forbid {
-				if strings.Contains(err.Error(), bad) || strings.Contains(buf.String(), bad) {
-					t.Fatalf("http leak of %q:\nerror: %v\nlog: %s", bad, err, buf.String())
-				}
-			}
+			assertNoLeak(t, "http", tc.forbid, err.Error(), buf.String())
 			// A Source that embeds u.String() directly in its error must also be scrubbed.
 			buf.Reset()
-			src := &fakeSource{err: errors.New("dial " + strings.Replace(rawURL, "http://", "mine://", 1) + " failed")}
-			if u, _ := url.Parse(strings.Replace(rawURL, "http://", "mine://", 1)); u != nil {
-				src.err = errors.New("dial " + u.String() + " failed")
-			}
-			_, err = Load(t.Context(), strings.Replace(rawURL, "http://", "mine://", 1), WithSource(src, "mine"), WithLogger(log))
+			mine := strings.Replace(rawURL, "http://", "mine://", 1)
+			u, _ := url.Parse(mine)
+			src := &fakeSource{err: errors.New("dial " + u.String() + " failed")}
+			_, err = Load(t.Context(), mine, WithSource(src, "mine"), WithLogger(log))
 			if err == nil {
 				t.Fatal("expected an error")
 			}
-			for _, bad := range tc.forbid {
-				if strings.Contains(err.Error(), bad) || strings.Contains(buf.String(), bad) {
-					t.Fatalf("source leak of %q:\nerror: %v\nlog: %s", bad, err, buf.String())
-				}
-			}
+			assertNoLeak(t, "source", tc.forbid, err.Error(), buf.String())
 		})
+	}
+}
+
+// assertNoLeak fails the test when any forbidden string appears in texts.
+func assertNoLeak(t *testing.T, what string, forbid []string, texts ...string) {
+	t.Helper()
+	for _, bad := range forbid {
+		for _, text := range texts {
+			if strings.Contains(text, bad) {
+				t.Fatalf("%s leak of %q in %q", what, bad, text)
+			}
+		}
 	}
 }
 

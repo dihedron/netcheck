@@ -257,7 +257,8 @@ func scrub(err error, address string) error {
 	}
 	msg := err.Error()
 	cleaned := strings.ReplaceAll(msg, address[:i+1], "")
-	if u, parseErr := url.Parse("http://" + address); parseErr == nil && u.User != nil {
+	// scheme-relative: only the user information is read
+	if u, parseErr := url.Parse("//" + address); parseErr == nil && u.User != nil {
 		if rawUser := u.User.String(); rawUser != "" {
 			cleaned = strings.ReplaceAll(cleaned, rawUser+"@", "")
 		}

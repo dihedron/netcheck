@@ -142,11 +142,7 @@ func TestHTTPCredentialsEncodedDoNotLeak(t *testing.T) {
 			addr := "user:" + tc.encoded + "@" + closedPort(t) + "/x"
 			r := httpRun(t, HTTP, addr, nil)
 			wantFailed(t, r)
-			for _, bad := range tc.forbid {
-				if strings.Contains(r.Err.Error(), bad) || strings.Contains(r.Check.Address, bad) {
-					t.Fatalf("leak of %q: err=%v addr=%s", bad, r.Err, r.Check.Address)
-				}
-			}
+			assertNoLeak(t, "check", tc.forbid, r.Err.Error(), r.Check.Address)
 			// A runner whose error embeds the normalized URL or decoded password must also be scrubbed.
 			u, _ := url.Parse("http://" + addr)
 			pw, _ := u.User.Password()
@@ -155,12 +151,20 @@ func TestHTTPCredentialsEncodedDoNotLeak(t *testing.T) {
 					return Detail{}, errors.New("request " + u.String() + " failed (" + pw + ")")
 				})))
 			wantFailed(t, r2)
-			for _, bad := range tc.forbid {
-				if strings.Contains(r2.Err.Error(), bad) {
-					t.Fatalf("runner error leak of %q: %v", bad, r2.Err)
-				}
-			}
+			assertNoLeak(t, "runner error", tc.forbid, r2.Err.Error())
 		})
+	}
+}
+
+// assertNoLeak fails the test when any forbidden string appears in texts.
+func assertNoLeak(t *testing.T, what string, forbid []string, texts ...string) {
+	t.Helper()
+	for _, bad := range forbid {
+		for _, text := range texts {
+			if strings.Contains(text, bad) {
+				t.Fatalf("%s leak of %q in %q", what, bad, text)
+			}
+		}
 	}
 }
 
