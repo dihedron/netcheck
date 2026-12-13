@@ -141,7 +141,8 @@ func parseLocation(location string) (*url.URL, error) {
 // Parse decodes a bundle; hint says whether it is JSON or YAML, and with no
 // hint the data is sniffed, then tried as JSON and as YAML.
 func Parse(data []byte, hint Format) (*netcheck.Bundle, error) {
-	trimmed := bytes.TrimLeft(data, "\xef\xbb\xbf \t\r\n")
+	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
+	trimmed := bytes.TrimLeft(data, " \t\r\n")
 	if len(trimmed) == 0 {
 		return nil, errors.New("the bundle is empty")
 	}
