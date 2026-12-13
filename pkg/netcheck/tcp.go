@@ -47,19 +47,39 @@ func (r udpRunner) Run(ctx context.Context, c Check, d Defaults) (Detail, error)
 	detail := Detail{Remote: conn.RemoteAddr().String()}
 
 	deadline := time.Now().Add(time.Duration(d.UDPGrace))
+	clamped := false
 	if dl, ok := ctx.Deadline(); ok && dl.Before(deadline) {
-		deadline = dl
+		deadline, clamped = dl, true
 	}
 	if err := conn.SetDeadline(deadline); err != nil {
 		return detail, fmt.Errorf("setting the deadline: %w", err)
 	}
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		_ = conn.SetDeadline(time.Now())
+		close(done)
+	})
+	defer func() {
+		if !stop() {
+			<-done
+		}
+	}()
 	if _, err := conn.Write(nil); err != nil {
+		if ctx.Err() != nil {
+			return detail, ctx.Err()
+		}
 		return detail, fmt.Errorf("sending to %s: %w", target, err)
 	}
 	var buf [1]byte
 	if _, err := conn.Read(buf[:]); err != nil {
+		if ctx.Err() != nil {
+			return detail, ctx.Err()
+		}
 		var ne net.Error
 		if errorsAsTimeout(err, &ne) {
+			if clamped {
+				return detail, context.DeadlineExceeded
+			}
 			return detail, nil // nothing came back: no ICMP error
 		}
 		return detail, fmt.Errorf("%s did not accept the datagram: %w", target, err)
