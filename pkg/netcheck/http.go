@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"reflect"
 )
 
 const (
@@ -114,29 +113,18 @@ func tlsVerified(c Check, client *http.Client) bool {
 	return cfg == nil || !cfg.InsecureSkipVerify
 }
 
-// transportTLSConfig extracts the TLS configuration from rt when it can be
-// inspected: nil (http.DefaultTransport), *http.Transport, a custom getter, or
-// a struct embedding http.Transport (such as *spnego.Transport).
+// transportTLSConfig returns the TLS configuration of rt when it can be known:
+// nil (http.DefaultTransport), an *http.Transport, or a transport exposing
+// TLSClientConfig() (such as the sso package's). Any other transport cannot be
+// inspected, and the check reports verified false.
 func transportTLSConfig(rt http.RoundTripper) (*tls.Config, bool) {
-	if rt == nil {
+	switch t := rt.(type) {
+	case nil:
 		return nil, true
-	}
-	if t, ok := rt.(*http.Transport); ok {
+	case *http.Transport:
 		return t.TLSClientConfig, true
-	}
-	if g, ok := rt.(interface{ TLSClientConfig() *tls.Config }); ok {
-		return g.TLSClientConfig(), true
-	}
-	v := reflect.ValueOf(rt)
-	if v.Kind() == reflect.Pointer && !v.IsNil() {
-		v = v.Elem()
-	}
-	if v.Kind() == reflect.Struct {
-		if f := v.FieldByName("TLSClientConfig"); f.IsValid() && f.CanInterface() {
-			if cfg, ok := f.Interface().(*tls.Config); ok {
-				return cfg, true
-			}
-		}
+	case interface{ TLSClientConfig() *tls.Config }:
+		return t.TLSClientConfig(), true
 	}
 	return nil, false
 }

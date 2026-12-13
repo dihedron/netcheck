@@ -18,7 +18,7 @@ func TestMain(m *testing.M) { goleak.VerifyTestMain(m) }
 func TestClientUsesTheSPNEGOTransportOnACopy(t *testing.T) {
 	before := http.DefaultTransport
 	c := Client()
-	tr, ok := c.Transport.(*spnego.Transport)
+	tr, ok := c.Transport.(*transport)
 	if !ok {
 		t.Fatalf("transport is %T", c.Transport)
 	}
@@ -35,9 +35,30 @@ func TestClientUsesTheSPNEGOTransportOnACopy(t *testing.T) {
 
 func TestWithTLSConfig(t *testing.T) {
 	cfg := insecure()
-	tr := Client(WithTLSConfig(cfg)).Transport.(*spnego.Transport)
-	if tr.TLSClientConfig != cfg {
+	tr := Client(WithTLSConfig(cfg)).Transport.(*transport)
+	if tr.Transport.TLSClientConfig != cfg {
 		t.Error("the TLS configuration was not applied")
+	}
+}
+
+// AUD-11: the core reads the TLS configuration of the SSO client through
+// TLSClientConfig(), to report whether the HTTPS check verified the server.
+// If this fails after a go-spnego update, see the note on transport.
+func TestClientExposesItsTLSConfig(t *testing.T) {
+	type tlsConfigurer interface{ TLSClientConfig() *tls.Config }
+	cfg := insecure()
+	g, ok := Client(WithTLSConfig(cfg)).Transport.(tlsConfigurer)
+	if !ok {
+		t.Fatal("the SSO transport does not expose TLSClientConfig()")
+	}
+	if g.TLSClientConfig() != cfg {
+		t.Error("TLSClientConfig() does not return the configuration set with WithTLSConfig")
+	}
+	if g, _ := Client().Transport.(tlsConfigurer); g == nil || g.TLSClientConfig() != nil && g.TLSClientConfig().InsecureSkipVerify {
+		t.Error("the default SSO client must verify the server")
+	}
+	if _, ok := any(Client().Transport.(*transport).Transport).(*spnego.Transport); !ok {
+		t.Error("the SSO transport is no longer a go-spnego transport underneath")
 	}
 }
 

@@ -54,16 +54,7 @@ func (r udpRunner) Run(ctx context.Context, c Check, d Defaults) (Detail, error)
 	if err := conn.SetDeadline(deadline); err != nil {
 		return detail, fmt.Errorf("setting the deadline: %w", err)
 	}
-	done := make(chan struct{})
-	stop := context.AfterFunc(ctx, func() {
-		_ = conn.SetDeadline(time.Now())
-		close(done)
-	})
-	defer func() {
-		if !stop() {
-			<-done
-		}
-	}()
+	defer interruptOnCancel(ctx, conn)()
 	if _, err := conn.Write(nil); err != nil {
 		if ctx.Err() != nil {
 			return detail, ctx.Err()
