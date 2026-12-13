@@ -1,7 +1,7 @@
 # Repository Quality Audit (2026-12) and Must-Fix Remediation Spec
 
 - **Version:** 0.3 (2026-12-13)
-- **Status:** Must-fix wave (`AUD-01` to `AUD-11`) implemented on 11 separate branches off `chore/deps-2026-12`, ready for review/merge
+- **Status:** Must-fix wave (`AUD-01` to `AUD-11`) implemented on 11 separate branches off `chore/deps-2026-12` and merged together through `integrate/audit-must-fix`. Review follow-ups (open): SPIRE drops a run-level `VerifyCertificate` (AUD-05); AUD-08 duplicates AUD-07's `interruptOnCancel`; AUD-11 reads `TLSClientConfig` by reflection instead of the planned SSO wrapper, and the manual should note `verified: false` for opaque transports
 - **Scope:** Full repository audit (`AUD-01` to `AUD-20`); this spec covers the **Must fix** wave (`AUD-01` to `AUD-11`)
 - **Branching:** One branch per finding, named `fix/<ID>-<slug>` (e.g. `fix/AUD-01-http-before-connect`), branched cleanly from `chore/deps-2026-12` (after updating Go 1.27.5, modules, and workflows)
 
