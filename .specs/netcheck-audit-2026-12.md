@@ -1,7 +1,7 @@
 # Repository Quality Audit (2026-12) and Must-Fix Remediation Spec
 
-- **Version:** 0.2 (2026-12-13)
-- **Status:** Approved by user — implementing `AUD-01` to `AUD-11`, one branch per finding
+- **Version:** 0.3 (2026-12-13)
+- **Status:** Must-fix wave (`AUD-01` to `AUD-11`) implemented on 11 separate branches off `chore/deps-2026-12`, ready for review/merge
 - **Scope:** Full repository audit (`AUD-01` to `AUD-20`); this spec covers the **Must fix** wave (`AUD-01` to `AUD-11`)
 - **Branching:** One branch per finding, named `fix/<ID>-<slug>` (e.g. `fix/AUD-01-http-before-connect`), branched cleanly from `chore/deps-2026-12` (after updating Go 1.27.5, modules, and workflows)
 
@@ -11,17 +11,17 @@ Assumed load: CLI runs with up to hundreds of checks per bundle, plus long-runni
 
 | ID | Priority | Summary | Location | Branch | Status |
 | :-- | :-- | :-- | :-- | :-- | :-- |
-| `AUD-01` | Must fix | Per-check `BeforeConnect` hook bypassed on HTTP/HTTPS (and unrejected on SSO) | `pkg/netcheck/http.go`, `pkg/netcheck/networks.go` | `fix/AUD-01-http-before-connect` | Planned |
-| `AUD-02` | Must fix | CLI logs raw bundle credentials on load or validation error | `cmd/netcheck/main.go` | `fix/AUD-02-cli-redact-log-path` | Planned |
-| `AUD-03` | Must fix | Percent-encoded URL passwords leak into errors and logs | `pkg/netcheck/fetch/fetch.go`, `pkg/netcheck/run.go`, `pkg/netcheck/http.go` | `fix/AUD-03-scrub-encoded-credentials` | Planned |
-| `AUD-04` | Must fix | Cloned per-attempt `*http.Transport` leaks sockets and goroutines | `pkg/netcheck/http.go` | `fix/AUD-04-http-transport-leak` | Planned |
-| `AUD-05` | Must fix | PostgreSQL drops run-level `AfterConnect`; SPIRE overwrites `VerifyCertificate` | `pkg/netcheck/postgres/postgres.go`, `pkg/netcheck/spire/spire.go`, `pkg/netcheck/hooks.go` | `fix/AUD-05-postgres-spire-hooks` | Planned |
-| `AUD-06` | Must fix | JSON bundles with UTF-8 BOM fail to parse | `pkg/netcheck/fetch/fetch.go` | `fix/AUD-06-fetch-json-bom` | Planned |
-| `AUD-07` | Must fix | Context cancellation hangs until full check timeout on SSH and `AfterConnect` | `pkg/netcheck/ssh.go`, `pkg/netcheck/hooks.go` | `fix/AUD-07-ctx-cancel-ssh-afterconnect` | Planned |
-| `AUD-08` | Must fix | UDP check reports `Passed` when check timeout expires before `UDPGrace` | `pkg/netcheck/tcp.go` | `fix/AUD-08-udp-timeout-false-pass` | Planned |
-| `AUD-09` | Must fix | Windows CLI breaks `--template`, log env vars, and log file creation (`path` vs `filepath`) | `cmd/netcheck/print.go`, `cmd/netcheck/init.go`, `pkg/metadata/metadata.go` | `fix/AUD-09-windows-filepath` | Planned |
-| `AUD-10` | Must fix | Redis `Fetch` ignores `maxSize` and allocates full value in memory | `pkg/netcheck/fetch/redis/redis.go` | `fix/AUD-10-redis-maxsize` | Planned |
-| `AUD-11` | Must fix | HTTPS reports `TLS.Verified = true` when custom or SSO client skips verification | `pkg/netcheck/http.go`, `pkg/netcheck/sso/sso.go` | `fix/AUD-11-https-tls-verified` | Planned |
+| `AUD-01` | Must fix | Per-check `BeforeConnect` hook bypassed on HTTP/HTTPS (and unrejected on SSO) | `pkg/netcheck/http.go`, `pkg/netcheck/networks.go` | `fix/AUD-01-http-before-connect` | Implemented (`b4dbc42`) |
+| `AUD-02` | Must fix | CLI logs raw bundle credentials on load or validation error | `cmd/netcheck/main.go` | `fix/AUD-02-cli-redact-log-path` | Implemented (`a27cec8`) |
+| `AUD-03` | Must fix | Percent-encoded URL passwords leak into errors and logs | `pkg/netcheck/fetch/fetch.go`, `pkg/netcheck/run.go`, `pkg/netcheck/http.go` | `fix/AUD-03-scrub-encoded-credentials` | Implemented (`300b49e`) |
+| `AUD-04` | Must fix | Cloned per-attempt `*http.Transport` leaks sockets and goroutines | `pkg/netcheck/http.go` | `fix/AUD-04-http-transport-leak` | Implemented (`7688ee7`) |
+| `AUD-05` | Must fix | PostgreSQL drops run-level `AfterConnect`; SPIRE overwrites `VerifyCertificate` | `pkg/netcheck/postgres/postgres.go`, `pkg/netcheck/spire/spire.go`, `pkg/netcheck/hooks.go` | `fix/AUD-05-postgres-spire-hooks` | Implemented (`ecffce8`) |
+| `AUD-06` | Must fix | JSON bundles with UTF-8 BOM fail to parse | `pkg/netcheck/fetch/fetch.go` | `fix/AUD-06-fetch-json-bom` | Implemented (`999a00f`) |
+| `AUD-07` | Must fix | Context cancellation hangs until full check timeout on SSH and `AfterConnect` | `pkg/netcheck/ssh.go`, `pkg/netcheck/hooks.go` | `fix/AUD-07-ctx-cancel-ssh-afterconnect` | Implemented (`7dd65d4`) |
+| `AUD-08` | Must fix | UDP check reports `Passed` when check timeout expires before `UDPGrace` | `pkg/netcheck/tcp.go` | `fix/AUD-08-udp-timeout-false-pass` | Implemented (`ed1abaa`) |
+| `AUD-09` | Must fix | Windows CLI breaks `--template`, log env vars, and log file creation (`path` vs `filepath`) | `cmd/netcheck/print.go`, `cmd/netcheck/init.go`, `pkg/metadata/metadata.go` | `fix/AUD-09-windows-filepath` | Implemented (`43a5f4c`) |
+| `AUD-10` | Must fix | Redis `Fetch` ignores `maxSize` and allocates full value in memory | `pkg/netcheck/fetch/redis/redis.go` | `fix/AUD-10-redis-maxsize` | Implemented (`bcbc7e8`) |
+| `AUD-11` | Must fix | HTTPS reports `TLS.Verified = true` when custom or SSO client skips verification | `pkg/netcheck/http.go`, `pkg/netcheck/sso/sso.go` | `fix/AUD-11-https-tls-verified` | Implemented (`9af0f50`) |
 | `AUD-12` | Should fix | `Run` and `RunCheck` apply `Limits` inconsistently; negative settings and zero retries mishandled | `pkg/netcheck/run.go`, `pkg/netcheck/validate.go` | `fix/AUD-12-limits-validation` | Deferred |
 | `AUD-13` | Should fix | `netcheck version` exits `2` on bad flags instead of `1` | `internal/command/version/command.go` | `fix/AUD-13-version-exit-code` | Deferred |
 | `AUD-14` | Should fix | Dead package `internal/logging` | `internal/logging/` | `fix/AUD-14-remove-dead-logging` | Deferred |
@@ -29,7 +29,7 @@ Assumed load: CLI runs with up to hundreds of checks per bundle, plus long-runni
 | `AUD-16` | Should fix | `internal/spinner` ignores `WithSpeed`, deadlocks on double `Stop()`, panics on empty sequence, 15 unused constants | `internal/spinner/spinner.go` | `fix/AUD-16-spinner-bugs-cleanup` | Deferred |
 | `AUD-17` | Should fix | ICMP DNS lookup ignores `ctx` when no network limits are set | `pkg/netcheck/icmp.go`, `pkg/netcheck/networks.go` | `fix/AUD-17-icmp-ctx-dns` | Deferred |
 | `AUD-18` | Should fix | Text output corrupts non-ASCII names and omits PostgreSQL default port `5432` | `cmd/netcheck/print.go` | `fix/AUD-18-text-utf8-pg-port` | Deferred |
-| `AUD-19` | Should fix | Missing regression tests for security and cancellation paths (covered per finding in `AUD-01`–`AUD-11`) | `pkg/netcheck/`, `cmd/netcheck/` | (covered by `AUD-01`–`AUD-11`) | Planned |
+| `AUD-19` | Should fix | Missing regression tests for security and cancellation paths (covered per finding in `AUD-01`–`AUD-11`) | `pkg/netcheck/`, `cmd/netcheck/` | (covered by `AUD-01`–`AUD-11`) | Implemented |
 | `AUD-20` | Nice to have | PowerShell completion stops matching `--format` choices after typing a prefix | `internal/command/completion/completion.go` | `fix/AUD-20-powershell-completion` | Deferred |
 
 Lean opportunity (Should-fix wave): `-120 lines, -1 direct dependency` (`AUD-14`, `AUD-15`, `AUD-16`).
