@@ -101,7 +101,7 @@ func one(t *testing.T, protocol, address string, flags ...string) netcheck.Resul
 	bundle := "id: one\nretries: 1\ntimeout: 3s\nchecks:\n  - name: one\n    protocol: " + protocol + "\n    address: \"" + address + "\"\n"
 	reports, _ := check(t, bundle, flags...)
 	if len(reports) != 1 || len(reports[0].Results) != 1 {
-		t.Fatalf("expected one report with one result, got %+v", reports)
+		t.Fatalf("expected one report with one result, got %s", asJSON(reports))
 	}
 	return reports[0].Results[0]
 }
@@ -145,4 +145,13 @@ func fault(t *testing.T, rule string) func() int {
 		}
 		return n
 	}
+}
+
+// asJSON shows reports in a failure message: %v of pointers shows addresses.
+func asJSON(reports []*netcheck.Report) string {
+	b, err := json.Marshal(reports)
+	if err != nil {
+		return err.Error()
+	}
+	return string(b)
 }

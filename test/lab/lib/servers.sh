@@ -17,8 +17,11 @@ secret() {
 vm_push() { lxd file push "$2" "$1$3" >/dev/null; }
 
 pki_up() {
-	if [[ ! -f "$LAB_STATE_DIR/pki/server.pem" ]]; then
+	# the certificates live for days: a lab rebuilt weeks later needs new ones
+	if [[ ! -f "$LAB_STATE_DIR/pki/server.pem" ]] ||
+		! openssl x509 -checkend 86400 -noout -in "$LAB_STATE_DIR/pki/server.pem" >/dev/null; then
 		info "generating the lab's certificates"
+		rm -rf "$LAB_STATE_DIR/pki"
 		(cd "$REPO_DIR" && go run ./test/lab/pki "$LAB_STATE_DIR/pki")
 	fi
 }

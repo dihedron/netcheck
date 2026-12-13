@@ -80,6 +80,13 @@ vm_create() {
 
 # vm_ready VM: starts the VM if needed and waits for it.
 vm_ready() {
+	# a start right after init can fail with "The instance is already
+	# stopped" (LXD 5.21): try again
+	local i
+	for i in 1 2 3; do
+		vm_running "$1" && break
+		lxd start "$1" >/dev/null 2>&1 || sleep 5
+	done
 	vm_running "$1" || lxd start "$1" >/dev/null
 	vm_wait "$1"
 }

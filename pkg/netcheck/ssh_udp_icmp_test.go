@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"net"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -155,6 +156,13 @@ func TestICMP(t *testing.T) {
 func TestICMPFailures(t *testing.T) {
 	d := DefaultDefaults()
 	d.Ping.Count = 1
-	wantFailed(t, RunCheck(t.Context(), Check{Address: "192.0.2.1", Protocol: ICMP, Retries: 1, Timeout: Duration(300 * time.Millisecond)}, WithDefaults(d))) // 100% loss
-	wantFailed(t, runOne(t, ICMP, "no-such-host.invalid"))                                                                                                    // a bad address is an error, not a panic
+	d.Ping.Privileged = os.Geteuid() == 0 // raw sockets as root: the loss case is then exercised
+	r := RunCheck(t.Context(), Check{Address: "192.0.2.1", Protocol: ICMP, Retries: 1, Timeout: Duration(300 * time.Millisecond)}, WithDefaults(d))
+	wantFailed(t, r)
+	// 100% loss is reported as loss, not as the check's deadline, when the
+	// host lets us send ICMP at all
+	if r.Detail.PacketsSent > 0 && !strings.Contains(r.Err.Error(), "loss") {
+		t.Errorf("no reply: got %q, want a message about loss", r.Err)
+	}
+	wantFailed(t, runOne(t, ICMP, "no-such-host.invalid")) // a bad address is an error, not a panic
 }

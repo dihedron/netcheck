@@ -83,6 +83,13 @@ vm_wait() {
 		sleep 2
 	done
 	lxd exec "$1" -- true >/dev/null 2>&1 || die "$1: the LXD agent does not answer"
-	out="$(lxd exec "$1" -- cloud-init status --wait 2>&1)" || rc=$?
+	# a status above 128 is the exec killed by a signal (the agent restarts
+	# during the first boot), not cloud-init's verdict: ask again
+	for i in 1 2 3; do
+		rc=0
+		out="$(lxd exec "$1" -- cloud-init status --wait 2>&1)" || rc=$?
+		((rc > 128)) || break
+		sleep 5
+	done
 	((rc == 0)) || die "$1: cloud-init failed ($rc): $out"
 }
