@@ -17,6 +17,10 @@ func (cfg *config) limited() bool {
 	return len(cfg.allowed)+len(cfg.denied) > 0 || cfg.hooks.BeforeConnect != nil
 }
 
+func (cfg *config) limitedFor(c Check) bool {
+	return cfg.limited() || (c.Hooks != nil && c.Hooks.BeforeConnect != nil)
+}
+
 // permits reports whether the networks of the configuration allow ip.
 func (cfg *config) permits(ip netip.Addr) bool {
 	ip = ip.Unmap().WithZone("")
