@@ -6,6 +6,8 @@ import (
 	"crypto/x509"
 	"errors"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"strings"
 	"sync/atomic"
@@ -136,6 +138,43 @@ func TestHookBeforeConnect(t *testing.T) {
 	wantFailed(t, r)
 	if !errors.Is(r.Err, ErrNetworkNotAllowed) {
 		t.Errorf("error %v", r.Err)
+	}
+}
+
+// AUD-01: a per-check BeforeConnect hook binds HTTP/HTTPS checks even without
+// run-level network limits, and cannot be combined with SSO.
+func TestHookBeforeConnectHTTP(t *testing.T) {
+	var hits atomic.Int32
+	plain := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer plain.Close()
+	secure := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer secure.Close()
+
+	veto := &Hooks{BeforeConnect: func(context.Context, netip.Addr) error { return errors.New("blocked by check") }}
+	for _, tc := range []struct {
+		proto Protocol
+		addr  string
+	}{
+		{HTTP, strings.TrimPrefix(plain.URL, "http://")},
+		{HTTPS, strings.TrimPrefix(secure.URL, "https://")},
+	} {
+		r := RunCheck(t.Context(), hookCheck(tc.proto, tc.addr, veto, nil))
+		wantFailed(t, r)
+		if !errors.Is(r.Err, ErrNetworkNotAllowed) || !strings.Contains(r.Err.Error(), "blocked by check") {
+			t.Errorf("%s: got %v, want ErrNetworkNotAllowed wrapping veto", tc.proto, r.Err)
+		}
+	}
+	if hits.Load() != 0 {
+		t.Errorf("vetoed HTTP/HTTPS check reached server %d times", hits.Load())
+	}
+
+	// per-check BeforeConnect cannot be combined with SSO (same as run-level limits)
+	ssoCheck := hookCheck(HTTP, strings.TrimPrefix(plain.URL, "http://"), veto, nil)
+	ssoCheck.SSO = true
+	r := RunCheck(t.Context(), ssoCheck, WithSSOClient(plain.Client()))
+	wantFailed(t, r)
+	if !strings.Contains(r.Err.Error(), "sso") {
+		t.Errorf("sso with per-check BeforeConnect: got %v", r.Err)
 	}
 }
 

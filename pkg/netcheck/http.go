@@ -57,8 +57,9 @@ func (h httpRunner) Run(ctx context.Context, c Check, _ Defaults) (Detail, error
 // cloned transport when the check has TLS options, and the redirect policy.
 func (h httpRunner) client(c Check) (*http.Client, error) {
 	base := h.cfg.httpClient
+	limited := h.cfg.limitedFor(c)
 	if c.SSO {
-		if c.TLS != nil || h.cfg.limited() {
+		if c.TLS != nil || limited {
 			return nil, errors.New("sso cannot be combined with TLS options or network limits: configure the sso client instead")
 		}
 		base = h.cfg.ssoClient
@@ -67,7 +68,7 @@ func (h httpRunner) client(c Check) (*http.Client, error) {
 		base = &http.Client{Transport: http.DefaultTransport}
 	}
 	client := *base
-	if !c.SSO && (c.TLS != nil || h.cfg.limited()) {
+	if !c.SSO && (c.TLS != nil || limited) {
 		t, ok := client.Transport.(*http.Transport)
 		if client.Transport == nil {
 			t, ok = http.DefaultTransport.(*http.Transport), true
@@ -80,7 +81,7 @@ func (h httpRunner) client(c Check) (*http.Client, error) {
 			t.TLSClientConfig = tlsConfig(c.TLS, "")
 			t.TLSClientConfig.ServerName = c.TLS.ServerName // empty: derived from the URL
 		}
-		if h.cfg.limited() {
+		if limited {
 			t.DialContext = h.cfg.dialer().DialContext
 			t.Proxy = nil // a proxy would hide the real destination from the limits
 		}
