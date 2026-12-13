@@ -77,6 +77,7 @@ func (h httpRunner) client(c Check) (*http.Client, error) {
 			return nil, errors.New("TLS options and network limits need an *http.Transport in the HTTP client")
 		}
 		t = t.Clone()
+		t.DisableKeepAlives = true // one-shot transport: do not leave idle sockets and goroutines behind
 		if c.TLS != nil {
 			t.TLSClientConfig = tlsConfig(c.TLS, "")
 			t.TLSClientConfig.ServerName = c.TLS.ServerName // empty: derived from the URL

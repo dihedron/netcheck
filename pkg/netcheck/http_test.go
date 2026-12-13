@@ -7,9 +7,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func httpRun(t *testing.T, p Protocol, addr string, mod func(*Check)) Result {
@@ -196,3 +198,42 @@ func TestHTTPSSOUsesTheSSOClient(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// AUD-04: one-shot cloned transports must disable keep-alives so idle sockets
+// and persistConn goroutines do not leak against live keep-alive servers.
+func TestHTTPClonedTransportDoesNotLeakKeepAlives(t *testing.T) {
+	var plainClosed, tlsClosed atomic.Bool
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		plainClosed.Store(r.Close)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer plain.Close()
+	secure := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tlsClosed.Store(r.Close)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer secure.Close()
+
+	before := runtime.NumGoroutine()
+	pool := x509.NewCertPool()
+	pool.AddCert(secure.Certificate())
+
+	for range 10 {
+		wantPassed(t, RunCheck(t.Context(),
+			Check{Address: strings.TrimPrefix(plain.URL, "http://"), Protocol: HTTP, Retries: 1},
+			WithAllowedNetworks(prefixes(t, "127.0.0.1/32")...)))
+		wantPassed(t, httpRun(t, HTTPS, strings.TrimPrefix(secure.URL, "https://"),
+			func(c *Check) { c.TLS = &TLSOptions{RootCAs: pool} }))
+	}
+	if !plainClosed.Load() || !tlsClosed.Load() {
+		t.Fatalf("cloned transport left keep-alives enabled (plainClose=%v, tlsClose=%v)", plainClosed.Load(), tlsClosed.Load())
+	}
+	// Give short-lived goroutines a moment to exit while servers stay open.
+	deadline := time.Now().Add(time.Second)
+	for runtime.NumGoroutine() > before+4 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if after := runtime.NumGoroutine(); after > before+4 {
+		t.Fatalf("goroutines grew from %d to %d while servers stayed open", before, after)
+	}
+}
