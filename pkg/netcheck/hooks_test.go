@@ -143,10 +143,11 @@ func TestHookBeforeConnect(t *testing.T) {
 func TestHookValidation(t *testing.T) {
 	yes := func(context.Context, net.Conn) error { return nil }
 	for name, c := range map[string]Check{
-		"AfterConnect on ssh":    hookCheck(SSH, "127.0.0.1:22", &Hooks{AfterConnect: yes}, nil),
-		"VerifyCertificate, tcp": hookCheck(TCP, "127.0.0.1:22", &Hooks{VerifyCertificate: func([]*x509.Certificate) error { return nil }}, nil),
-		"AfterHandshake, dtls":   hookCheck(DTLS, "127.0.0.1:22", &Hooks{AfterHandshake: func(context.Context, tls.ConnectionState) error { return nil }}, nil),
-		"spiffe_id on tls":       {Address: "127.0.0.1:22", Protocol: TLS, SPIFFEID: "spiffe://example.org/x"},
+		"AfterConnect on ssh":        hookCheck(SSH, "127.0.0.1:22", &Hooks{AfterConnect: yes}, nil),
+		"VerifyCertificate, tcp":     hookCheck(TCP, "127.0.0.1:22", &Hooks{VerifyCertificate: func([]*x509.Certificate) error { return nil }}, nil),
+		"VerifyCertificate on spire": hookCheck(SPIRE, "127.0.0.1:22", &Hooks{VerifyCertificate: func([]*x509.Certificate) error { return nil }}, nil),
+		"AfterHandshake, dtls":       hookCheck(DTLS, "127.0.0.1:22", &Hooks{AfterHandshake: func(context.Context, tls.ConnectionState) error { return nil }}, nil),
+		"spiffe_id on tls":           {Address: "127.0.0.1:22", Protocol: TLS, SPIFFEID: "spiffe://example.org/x"},
 	} {
 		if err := c.Validate(); err == nil {
 			t.Errorf("%s: valid", name)
