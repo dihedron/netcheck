@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strings"
 
 	"github.com/dihedron/netcheck/v2/pkg/netcheck"
@@ -70,6 +71,19 @@ func loadBundle(ctx context.Context, location string) (*netcheck.Bundle, error) 
 		opts = append(opts, fetch.WithHTTPClient(httpClient))
 	}
 	return fetch.Load(ctx, location, opts...)
+}
+
+// redactLocation returns location with any URL password or token masked, so
+// that credentials never reach a log line.
+func redactLocation(location string) string {
+	if !strings.Contains(location, "://") {
+		return location
+	}
+	u, err := url.Parse(location)
+	if err != nil {
+		return "[invalid URL]"
+	}
+	return u.Redacted()
 }
 
 // parseNetworks reads CIDR prefixes; a bare address is a single-host prefix.
