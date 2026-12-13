@@ -6,6 +6,8 @@ import (
 	"crypto/x509"
 	"errors"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"strings"
 	"sync/atomic"
@@ -45,6 +47,40 @@ func TestHookAfterConnect(t *testing.T) {
 	wantPassed(t, RunCheck(t.Context(), hookCheck(TCP, addr, h, nil)))
 	if called.Load() != 1 {
 		t.Errorf("tcp: AfterConnect ran %d times", called.Load())
+	}
+}
+
+// AUD-07: cancelling ctx interrupts a blocked AfterConnect read promptly.
+func TestAfterConnectCancelReturnsPromptly(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	t.Cleanup(func() { close(done); _ = l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() { <-done; _ = c.Close() }()
+		}
+	}()
+	h := &Hooks{AfterConnect: func(_ context.Context, c net.Conn) error {
+		var b [1]byte
+		_, err := c.Read(b[:])
+		return err
+	}}
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() { time.Sleep(50 * time.Millisecond); cancel() }()
+	start := time.Now()
+	r := RunCheck(ctx, Check{Address: l.Addr().String(), Protocol: TCP, Retries: 1, Timeout: Duration(2 * time.Second), Hooks: h})
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Fatalf("AfterConnect took %v after cancellation", took)
+	}
+	if r.Status != Skipped || !errors.Is(r.Err, context.Canceled) {
+		t.Fatalf("got %s (%v), want skipped/canceled", r.Status, r.Err)
 	}
 }
 
@@ -139,14 +175,52 @@ func TestHookBeforeConnect(t *testing.T) {
 	}
 }
 
+// AUD-01: a per-check BeforeConnect hook binds HTTP/HTTPS checks even without
+// run-level network limits, and cannot be combined with SSO.
+func TestHookBeforeConnectHTTP(t *testing.T) {
+	var hits atomic.Int32
+	plain := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer plain.Close()
+	secure := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer secure.Close()
+
+	veto := &Hooks{BeforeConnect: func(context.Context, netip.Addr) error { return errors.New("blocked by check") }}
+	for _, tc := range []struct {
+		proto Protocol
+		addr  string
+	}{
+		{HTTP, strings.TrimPrefix(plain.URL, "http://")},
+		{HTTPS, strings.TrimPrefix(secure.URL, "https://")},
+	} {
+		r := RunCheck(t.Context(), hookCheck(tc.proto, tc.addr, veto, nil))
+		wantFailed(t, r)
+		if !errors.Is(r.Err, ErrNetworkNotAllowed) || !strings.Contains(r.Err.Error(), "blocked by check") {
+			t.Errorf("%s: got %v, want ErrNetworkNotAllowed wrapping veto", tc.proto, r.Err)
+		}
+	}
+	if hits.Load() != 0 {
+		t.Errorf("vetoed HTTP/HTTPS check reached server %d times", hits.Load())
+	}
+
+	// per-check BeforeConnect cannot be combined with SSO (same as run-level limits)
+	ssoCheck := hookCheck(HTTP, strings.TrimPrefix(plain.URL, "http://"), veto, nil)
+	ssoCheck.SSO = true
+	r := RunCheck(t.Context(), ssoCheck, WithSSOClient(plain.Client()))
+	wantFailed(t, r)
+	if !strings.Contains(r.Err.Error(), "sso") {
+		t.Errorf("sso with per-check BeforeConnect: got %v", r.Err)
+	}
+}
+
 // NV-3
 func TestHookValidation(t *testing.T) {
 	yes := func(context.Context, net.Conn) error { return nil }
 	for name, c := range map[string]Check{
-		"AfterConnect on ssh":    hookCheck(SSH, "127.0.0.1:22", &Hooks{AfterConnect: yes}, nil),
-		"VerifyCertificate, tcp": hookCheck(TCP, "127.0.0.1:22", &Hooks{VerifyCertificate: func([]*x509.Certificate) error { return nil }}, nil),
-		"AfterHandshake, dtls":   hookCheck(DTLS, "127.0.0.1:22", &Hooks{AfterHandshake: func(context.Context, tls.ConnectionState) error { return nil }}, nil),
-		"spiffe_id on tls":       {Address: "127.0.0.1:22", Protocol: TLS, SPIFFEID: "spiffe://example.org/x"},
+		"AfterConnect on ssh":        hookCheck(SSH, "127.0.0.1:22", &Hooks{AfterConnect: yes}, nil),
+		"VerifyCertificate, tcp":     hookCheck(TCP, "127.0.0.1:22", &Hooks{VerifyCertificate: func([]*x509.Certificate) error { return nil }}, nil),
+		"VerifyCertificate on spire": hookCheck(SPIRE, "127.0.0.1:22", &Hooks{VerifyCertificate: func([]*x509.Certificate) error { return nil }}, nil),
+		"AfterHandshake, dtls":       hookCheck(DTLS, "127.0.0.1:22", &Hooks{AfterHandshake: func(context.Context, tls.ConnectionState) error { return nil }}, nil),
+		"spiffe_id on tls":           {Address: "127.0.0.1:22", Protocol: TLS, SPIFFEID: "spiffe://example.org/x"},
 	} {
 		if err := c.Validate(); err == nil {
 			t.Errorf("%s: valid", name)

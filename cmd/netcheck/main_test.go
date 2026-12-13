@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"log/slog"
 	"net"
@@ -312,6 +313,40 @@ func TestRunRejectsANegativeFetchTimeout(t *testing.T) {
 	_, stderr := capture(t, func() { code = runArgs(t, "--fetch-timeout=-1s", "x.yaml") })
 	if code != 1 || !strings.Contains(stderr, "negative") {
 		t.Errorf("exit code %d, stderr %q: want 1 and a message about the negative value", code, stderr)
+	}
+}
+
+// AUD-02: credentials in CLI bundle locations never reach slog or stderr on load/validation errors.
+func TestRunRedactsBundleCredentialsInLogs(t *testing.T) {
+	const secret = "s3cretTok"
+	invalidSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/yaml")
+		_, _ = w.Write([]byte("id: bad\nchecks:\n  - address: no-port\n    protocol: tcp\n"))
+	}))
+	defer invalidSrv.Close()
+	invalidHost := strings.TrimPrefix(invalidSrv.URL, "http://")
+
+	for name, loc := range map[string]string{
+		"http load failure":   "http://alice:" + secret + "@127.0.0.1:1/b.yaml",
+		"consul token error":  "consulkv://:" + secret + "@127.0.0.1:1?key=k",
+		"invalid http bundle": "http://alice:" + secret + "@" + invalidHost + "/b.yaml",
+		"malformed url":       "http://alice:" + secret + "@[::1/bad",
+	} {
+		t.Run(name, func(t *testing.T) {
+			var logBuf bytes.Buffer
+			saved := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+			defer slog.SetDefault(saved)
+
+			var code int
+			_, stderr := capture(t, func() { code = runArgs(t, loc) })
+			if code != 1 {
+				t.Fatalf("exit code %d, want 1", code)
+			}
+			if strings.Contains(logBuf.String(), secret) || strings.Contains(stderr, secret) {
+				t.Fatalf("credential leaked:\nlog: %s\nstderr: %s", logBuf.String(), stderr)
+			}
+		})
 	}
 }
 

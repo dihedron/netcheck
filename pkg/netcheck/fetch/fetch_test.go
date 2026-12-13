@@ -51,6 +51,9 @@ func TestParse(t *testing.T) {
 		"yaml without marker, hint": {"id: sample\nchecks:\n  - address: h:1\n", YAML, true},
 		"yaml without marker":       {"id: sample\nchecks:\n  - address: h:1\n", Unknown, true}, // ambiguous: both are tried
 		"json, hint":                {jsonBundle, JSON, true},
+		"json with utf8 bom":        {"\xef\xbb\xbf" + jsonBundle, Unknown, true},
+		"json with utf8 bom, hint":  {"\xef\xbb\xbf" + jsonBundle, JSON, true},
+		"yaml with utf8 bom":        {"\xef\xbb\xbf" + yamlBundle, Unknown, true},
 		"hint says json, is yaml":   {yamlBundle, JSON, false},
 		"plain text":                {"just text", Unknown, false},
 		"empty":                     {"", Unknown, false},
@@ -67,7 +70,7 @@ func TestParse(t *testing.T) {
 }
 
 func FuzzParse(f *testing.F) {
-	for _, s := range []string{yamlBundle, jsonBundle, "", "{", "---", "id: x"} {
+	for _, s := range []string{yamlBundle, jsonBundle, "\xef\xbb\xbf" + jsonBundle, "", "{", "---", "id: x"} {
 		f.Add([]byte(s), "")
 	}
 	f.Fuzz(func(t *testing.T, data []byte, hint string) {
@@ -225,4 +228,71 @@ func TestCredentialsNeverLeak(t *testing.T) {
 	if buf.Len() == 0 {
 		t.Error("expected something in the log")
 	}
+}
+
+// AUD-03: percent-encoded passwords in bundle URLs never leak in errors or logs.
+func TestCredentialsNeverLeakEncoded(t *testing.T) {
+	for name, tc := range map[string]struct {
+		encoded string
+		forbid  []string
+	}{
+		"at sign":   {"p%40ss", []string{"p%40ss", "p@ss"}},
+		"lowercase": {"p%2fss", []string{"p%2fss", "p%2Fss", "p/ss"}},
+		"colon":     {"a%3Ab", []string{"a%3Ab", "a%3ab", "a:b"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var buf bytes.Buffer
+			log := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			rawURL := "http://user:" + tc.encoded + "@127.0.0.1:1/b.yaml"
+			_, err := Load(t.Context(), rawURL, WithLogger(log))
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			assertNoLeak(t, "http", tc.forbid, err.Error(), buf.String())
+			// A Source that embeds u.String() directly in its error must also be scrubbed.
+			buf.Reset()
+			mine := strings.Replace(rawURL, "http://", "mine://", 1)
+			u, _ := url.Parse(mine)
+			src := &fakeSource{err: errors.New("dial " + u.String() + " failed")}
+			_, err = Load(t.Context(), mine, WithSource(src, "mine"), WithLogger(log))
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			assertNoLeak(t, "source", tc.forbid, err.Error(), buf.String())
+		})
+	}
+}
+
+// assertNoLeak fails the test when any forbidden string appears in texts.
+func assertNoLeak(t *testing.T, what string, forbid []string, texts ...string) {
+	t.Helper()
+	for _, bad := range forbid {
+		for _, text := range texts {
+			if strings.Contains(text, bad) {
+				t.Fatalf("%s leak of %q in %q", what, bad, text)
+			}
+		}
+	}
+}
+
+func FuzzScrub(f *testing.F) {
+	for _, pw := range []string{"s3cret", "p@ss", "p/ss", "a:b?c#d%e"} {
+		f.Add(pw)
+	}
+	f.Fuzz(func(t *testing.T, pw string) {
+		if len(pw) < 4 {
+			return
+		}
+		u := &url.URL{Scheme: "http", User: url.UserPassword("alice", pw), Host: "127.0.0.1:1", Path: "/b.yaml"}
+		raw := errors.New("Get \"" + u.String() + "\": failed with " + pw)
+		got := scrub(raw, u).Error()
+		if strings.Contains(got, pw) {
+			t.Errorf("decoded password %q leaked in %q", pw, got)
+		}
+		if enc, _ := u.User.Password(); enc != "" {
+			if rawUser := u.User.String(); strings.Contains(got, rawUser+"@") {
+				t.Errorf("encoded userinfo %q leaked in %q", rawUser, got)
+			}
+		}
+	})
 }

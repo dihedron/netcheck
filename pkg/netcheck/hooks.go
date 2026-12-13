@@ -33,7 +33,7 @@ type Hooks struct {
 	AfterConnect func(ctx context.Context, conn net.Conn) error
 	// VerifyCertificate replaces the verification of the server's chain, leaf
 	// first. The facts of the check say Verified only when it accepted, and
-	// Verifier "custom". Honoured by tls, postgresql and spire.
+	// Verifier "custom". Honoured by tls and postgresql.
 	VerifyCertificate func(chain []*x509.Certificate) error
 	// AfterHandshake is called when the handshake is done and the chain
 	// accepted; an error fails the check. Honoured by tls, postgresql and spire.
@@ -50,9 +50,10 @@ func ownHooks(ctx context.Context) Hooks {
 	return Hooks{}
 }
 
-// effectiveHooks returns the hooks of the run, replaced field by field by
-// those of the check.
-func effectiveHooks(ctx context.Context, c Check) Hooks {
+// EffectiveHooks returns the hooks of the run, replaced field by field by
+// those of the check. Plug-in runners that wrap a hook (such as postgresql's
+// AfterConnect) use it to preserve any run-level hook set with WithHooks.
+func EffectiveHooks(ctx context.Context, c Check) Hooks {
 	var h Hooks
 	if cfg, ok := ctx.Value(vetKey{}).(*config); ok {
 		h = cfg.hooks
@@ -82,6 +83,22 @@ func callHook(name string, f func() error) (err error) {
 	return f()
 }
 
+// interruptOnCancel sets an immediate deadline on conn if ctx ends before the
+// returned cleanup function runs. Cleanup waits for any running callback to
+// finish so callers can safely reset the deadline or reuse conn without races.
+func interruptOnCancel(ctx context.Context, conn net.Conn) func() {
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		_ = conn.SetDeadline(time.Now())
+		close(done)
+	})
+	return func() {
+		if !stop() {
+			<-done
+		}
+	}
+}
+
 // afterConnect runs the AfterConnect hook on a new connection, within the
 // attempt's deadline, which it leaves off the connection afterwards.
 func afterConnect(ctx context.Context, h Hooks, conn net.Conn) error {
@@ -91,20 +108,27 @@ func afterConnect(ctx context.Context, h Hooks, conn net.Conn) error {
 	if dl, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(dl)
 	}
+	stop := interruptOnCancel(ctx, conn)
 	err := callHook("AfterConnect", func() error { return h.AfterConnect(ctx, conn) })
+	stop()
 	_ = conn.SetDeadline(time.Time{})
+	if err == nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
 	return err
 }
 
 // hooksHonoured says which hooks each protocol's runner calls.
-func hooksHonoured(p Protocol) (connect, tlsHooks bool) {
+func hooksHonoured(p Protocol) (connect, verifyCert, afterHandshake bool) {
 	switch p {
 	case TCP:
-		return true, false
-	case TLS, PostgreSQL, SPIRE:
-		return true, true
+		return true, false, false
+	case TLS, PostgreSQL:
+		return true, true, true
+	case SPIRE:
+		return true, false, true
 	}
-	return false, false
+	return false, false, false
 }
 
 // validateHooks rejects the hooks a check sets that its protocol ignores.
@@ -116,14 +140,14 @@ func (c *Check) validateHooks() []error {
 	if c.Hooks == nil {
 		return errs
 	}
-	connect, tlsHooks := hooksHonoured(c.Protocol)
+	connect, verifyCert, afterHandshake := hooksHonoured(c.Protocol)
 	if c.Hooks.AfterConnect != nil && !connect {
 		errs = append(errs, fmt.Errorf("hook AfterConnect does not apply to %s checks", c.Protocol))
 	}
-	if c.Hooks.VerifyCertificate != nil && !tlsHooks {
+	if c.Hooks.VerifyCertificate != nil && !verifyCert {
 		errs = append(errs, fmt.Errorf("hook VerifyCertificate does not apply to %s checks", c.Protocol))
 	}
-	if c.Hooks.AfterHandshake != nil && !tlsHooks {
+	if c.Hooks.AfterHandshake != nil && !afterHandshake {
 		errs = append(errs, fmt.Errorf("hook AfterHandshake does not apply to %s checks", c.Protocol))
 	}
 	return errs

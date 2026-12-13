@@ -54,7 +54,7 @@ It must honour the context and `maxSize`, and must not put credentials in an err
 | ---------------------- | ------------------------------------------------ | ------------------------------------------------ |
 | `BeforeConnect(ctx, ip)` | for every resolved address, before the socket connects | an error refuses the address (`ErrNetworkNotAllowed` wraps it); every protocol honours it |
 | `AfterConnect(ctx, conn)` | the TCP connection is up, nothing sent | the hook may talk on the connection (STARTTLS); an error fails the check; `tcp`, `tls`, `postgresql`, `spire` |
-| `VerifyCertificate(chain)` | during the handshake | replaces the verification; `verified` is true only when it accepted, and `verifier` says `custom`; `tls`, `postgresql`, `spire` |
+| `VerifyCertificate(chain)` | during the handshake | replaces the verification; `verified` is true only when it accepted, and `verifier` says `custom`; `tls`, `postgresql` |
 | `AfterHandshake(ctx, state)` | the handshake is done and the chain accepted | a policy on the result (minimum version, ALPN, pinning); an error fails the check |
 
 The check's own `AfterConnect`, `VerifyCertificate` and `AfterHandshake` replace the run's. `BeforeConnect` is a veto: the networks limits (`--allow-net`, `--deny-net`), the run's hook and the check's hook all run and any one can refuse, so no hook can lift a limit. `Validate` rejects a check that sets a hook its protocol does not honour, so that a security hook is never dropped in silence. A panic in a hook fails the check.

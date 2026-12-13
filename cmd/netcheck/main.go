@@ -174,7 +174,7 @@ func run() int {
 		bundle, err := loadBundle(fetchCtx, arg)
 		cancel()
 		if err != nil {
-			return fail("Cannot load the bundle", err, "path", arg)
+			return fail("Cannot load the bundle", err, "path", redactLocation(arg))
 		}
 		if options.Format == "text" {
 			if isatty.IsTerminal(os.Stdout.Fd()) {
@@ -195,7 +195,7 @@ func run() int {
 			fmt.Printf("\n")
 		}
 		if report == nil { // the bundle is invalid
-			return fail("Invalid bundle", err, "path", arg)
+			return fail("Invalid bundle", err, "path", redactLocation(arg))
 		}
 		reports = append(reports, report)
 		allOK = allOK && report.OK()

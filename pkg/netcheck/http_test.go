@@ -1,12 +1,18 @@
 package netcheck
 
 import (
+	"context"
+	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func httpRun(t *testing.T, p Protocol, addr string, mod func(*Check)) Result {
@@ -123,6 +129,45 @@ func TestHTTPCredentialsDoNotLeak(t *testing.T) {
 	}
 }
 
+// AUD-03: percent-encoded credentials (including lowercase hex re-encoded by net/http) never leak.
+func TestHTTPCredentialsEncodedDoNotLeak(t *testing.T) {
+	for name, tc := range map[string]struct {
+		encoded string
+		forbid  []string
+	}{
+		"lowercase slash": {"p%2fss", []string{"p%2fss", "p%2Fss", "p/ss"}},
+		"at sign":         {"p%40ss", []string{"p%40ss", "p@ss"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			addr := "user:" + tc.encoded + "@" + closedPort(t) + "/x"
+			r := httpRun(t, HTTP, addr, nil)
+			wantFailed(t, r)
+			assertNoLeak(t, "check", tc.forbid, r.Err.Error(), r.Check.Address)
+			// A runner whose error embeds the normalized URL or decoded password must also be scrubbed.
+			u, _ := url.Parse("http://" + addr)
+			pw, _ := u.User.Password()
+			r2 := RunCheck(t.Context(), Check{Address: addr, Protocol: HTTP, Retries: 1},
+				WithRunner(HTTP, RunnerFunc(func(context.Context, Check, Defaults) (Detail, error) {
+					return Detail{}, errors.New("request " + u.String() + " failed (" + pw + ")")
+				})))
+			wantFailed(t, r2)
+			assertNoLeak(t, "runner error", tc.forbid, r2.Err.Error())
+		})
+	}
+}
+
+// assertNoLeak fails the test when any forbidden string appears in texts.
+func assertNoLeak(t *testing.T, what string, forbid []string, texts ...string) {
+	t.Helper()
+	for _, bad := range forbid {
+		for _, text := range texts {
+			if strings.Contains(text, bad) {
+				t.Fatalf("%s leak of %q in %q", what, bad, text)
+			}
+		}
+	}
+}
+
 // An SSO check uses the client it was given, as it is; TLS options and
 // network limits cannot be combined with it (they would not apply).
 func TestHTTPSSOUsesTheSSOClient(t *testing.T) {
@@ -158,3 +203,97 @@ func TestHTTPSSOUsesTheSSOClient(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// AUD-04: one-shot cloned transports must disable keep-alives so idle sockets
+// and persistConn goroutines do not leak against live keep-alive servers.
+func TestHTTPClonedTransportDoesNotLeakKeepAlives(t *testing.T) {
+	var plainClosed, tlsClosed atomic.Bool
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		plainClosed.Store(r.Close)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer plain.Close()
+	secure := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tlsClosed.Store(r.Close)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer secure.Close()
+
+	before := runtime.NumGoroutine()
+	pool := x509.NewCertPool()
+	pool.AddCert(secure.Certificate())
+
+	for range 10 {
+		wantPassed(t, RunCheck(t.Context(),
+			Check{Address: strings.TrimPrefix(plain.URL, "http://"), Protocol: HTTP, Retries: 1},
+			WithAllowedNetworks(prefixes(t, "127.0.0.1/32")...)))
+		wantPassed(t, httpRun(t, HTTPS, strings.TrimPrefix(secure.URL, "https://"),
+			func(c *Check) { c.TLS = &TLSOptions{RootCAs: pool} }))
+	}
+	if !plainClosed.Load() || !tlsClosed.Load() {
+		t.Fatalf("cloned transport left keep-alives enabled (plainClose=%v, tlsClose=%v)", plainClosed.Load(), tlsClosed.Load())
+	}
+	// Give short-lived goroutines a moment to exit while servers stay open.
+	deadline := time.Now().Add(time.Second)
+	for runtime.NumGoroutine() > before+4 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if after := runtime.NumGoroutine(); after > before+4 {
+		t.Fatalf("goroutines grew from %d to %d while servers stayed open", before, after)
+	}
+}
+
+// embeddedTransport mirrors *spnego.Transport by embedding http.Transport.
+type embeddedTransport struct {
+	http.Transport
+}
+
+// AUD-11: Detail.TLS.Verified must reflect the actual client transport's TLS
+// verification setting, including custom clients, embedded transports (SSO),
+// and opaque RoundTrippers.
+func TestHTTPSTLSFactsReflectsClientTransport(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	defer server.Close()
+	host := strings.TrimPrefix(server.URL, "https://")
+	pool := x509.NewCertPool()
+	pool.AddCert(server.Certificate())
+
+	// 1. Custom *http.Client with InsecureSkipVerify: true and c.TLS == nil
+	insecureTr := http.DefaultTransport.(*http.Transport).Clone()
+	insecureTr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12} //nolint:gosec // test
+	defer insecureTr.CloseIdleConnections()
+	r := RunCheck(t.Context(), Check{Address: host, Protocol: HTTPS, Retries: 1}, WithHTTPClient(&http.Client{Transport: insecureTr}))
+	wantPassed(t, r)
+	if r.Detail.TLS == nil || r.Detail.TLS.Verified {
+		t.Errorf("insecure custom *http.Transport: got Verified=%v, want false", r.Detail.TLS)
+	}
+
+	// 2. Embedded transport (like *spnego.Transport) on SSO client: insecure -> false, trusted -> true
+	embInsecure := &embeddedTransport{Transport: *http.DefaultTransport.(*http.Transport).Clone()}    //nolint:govet // fresh clone
+	embInsecure.TLSClientConfig = &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12} //nolint:gosec // test
+	defer embInsecure.CloseIdleConnections()
+	r = RunCheck(t.Context(), Check{Address: host, Protocol: HTTPS, Retries: 1, SSO: true}, WithSSOClient(&http.Client{Transport: embInsecure}))
+	wantPassed(t, r)
+	if r.Detail.TLS == nil || r.Detail.TLS.Verified {
+		t.Errorf("insecure embedded SSO transport: got Verified=%v, want false", r.Detail.TLS)
+	}
+
+	embTrusted := &embeddedTransport{Transport: *http.DefaultTransport.(*http.Transport).Clone()} //nolint:govet // fresh clone
+	embTrusted.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	defer embTrusted.CloseIdleConnections()
+	r = RunCheck(t.Context(), Check{Address: host, Protocol: HTTPS, Retries: 1, SSO: true}, WithSSOClient(&http.Client{Transport: embTrusted}))
+	wantPassed(t, r)
+	if r.Detail.TLS == nil || !r.Detail.TLS.Verified {
+		t.Errorf("trusted embedded SSO transport: got Verified=%v, want true", r.Detail.TLS)
+	}
+
+	// 3. Opaque RoundTripper whose verification cannot be inspected -> Verified: false
+	opaque := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return insecureTr.RoundTrip(req)
+	})}
+	r = RunCheck(t.Context(), Check{Address: host, Protocol: HTTPS, Retries: 1}, WithHTTPClient(opaque))
+	wantPassed(t, r)
+	if r.Detail.TLS == nil || r.Detail.TLS.Verified {
+		t.Errorf("opaque RoundTripper: got Verified=%v, want false", r.Detail.TLS)
+	}
+}

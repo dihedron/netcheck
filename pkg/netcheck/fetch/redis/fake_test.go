@@ -47,6 +47,28 @@ func fakeRedis(t *testing.T, values map[string]string) (addr string, db func() s
 						} else {
 							_, _ = io.WriteString(c, "$-1\r\n")
 						}
+					case "GETRANGE":
+						v := values[args[1]]
+						start, _ := strconv.Atoi(args[2])
+						end, _ := strconv.Atoi(args[3])
+						if start < 0 {
+							start = max(0, len(v)+start)
+						}
+						if end < 0 {
+							end = len(v) + end
+						}
+						if start >= len(v) || end < start {
+							_, _ = io.WriteString(c, "$0\r\n\r\n")
+						} else {
+							slice := v[start:min(len(v), end+1)]
+							_, _ = fmt.Fprintf(c, "$%d\r\n%s\r\n", len(slice), slice)
+						}
+					case "EXISTS":
+						if _, ok := values[args[1]]; ok {
+							_, _ = io.WriteString(c, ":1\r\n")
+						} else {
+							_, _ = io.WriteString(c, ":0\r\n")
+						}
 					default:
 						_, _ = io.WriteString(c, "-ERR unknown command '"+args[0]+"'\r\n")
 					}
