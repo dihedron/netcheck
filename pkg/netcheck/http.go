@@ -2,10 +2,12 @@ package netcheck
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 )
 
 const (
@@ -45,7 +47,7 @@ func (h httpRunner) Run(ctx context.Context, c Check, _ Defaults) (Detail, error
 		detail.Remote = resp.Request.URL.Host
 	}
 	if resp.TLS != nil {
-		detail.TLS = factsFromState(*resp.TLS, c.TLS == nil || !c.TLS.InsecureSkipVerify)
+		detail.TLS = factsFromState(*resp.TLS, tlsVerified(c, client))
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 399 {
 		return detail, fmt.Errorf("%s answered %s", redact(url), resp.Status)
@@ -98,4 +100,43 @@ func (h httpRunner) client(c Check) (*http.Client, error) {
 		return nil
 	}
 	return &client, nil
+}
+
+// tlsVerified reports whether client verified the server's TLS certificate.
+func tlsVerified(c Check, client *http.Client) bool {
+	if c.TLS != nil {
+		return !c.TLS.InsecureSkipVerify
+	}
+	cfg, known := transportTLSConfig(client.Transport)
+	if !known {
+		return false
+	}
+	return cfg == nil || !cfg.InsecureSkipVerify
+}
+
+// transportTLSConfig extracts the TLS configuration from rt when it can be
+// inspected: nil (http.DefaultTransport), *http.Transport, a custom getter, or
+// a struct embedding http.Transport (such as *spnego.Transport).
+func transportTLSConfig(rt http.RoundTripper) (*tls.Config, bool) {
+	if rt == nil {
+		return nil, true
+	}
+	if t, ok := rt.(*http.Transport); ok {
+		return t.TLSClientConfig, true
+	}
+	if g, ok := rt.(interface{ TLSClientConfig() *tls.Config }); ok {
+		return g.TLSClientConfig(), true
+	}
+	v := reflect.ValueOf(rt)
+	if v.Kind() == reflect.Pointer && !v.IsNil() {
+		v = v.Elem()
+	}
+	if v.Kind() == reflect.Struct {
+		if f := v.FieldByName("TLSClientConfig"); f.IsValid() && f.CanInterface() {
+			if cfg, ok := f.Interface().(*tls.Config); ok {
+				return cfg, true
+			}
+		}
+	}
+	return nil, false
 }
