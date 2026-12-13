@@ -51,6 +51,9 @@ func TestParse(t *testing.T) {
 		"yaml without marker, hint": {"id: sample\nchecks:\n  - address: h:1\n", YAML, true},
 		"yaml without marker":       {"id: sample\nchecks:\n  - address: h:1\n", Unknown, true}, // ambiguous: both are tried
 		"json, hint":                {jsonBundle, JSON, true},
+		"json with utf8 bom":        {"\xef\xbb\xbf" + jsonBundle, Unknown, true},
+		"json with utf8 bom, hint":  {"\xef\xbb\xbf" + jsonBundle, JSON, true},
+		"yaml with utf8 bom":        {"\xef\xbb\xbf" + yamlBundle, Unknown, true},
 		"hint says json, is yaml":   {yamlBundle, JSON, false},
 		"plain text":                {"just text", Unknown, false},
 		"empty":                     {"", Unknown, false},
@@ -67,7 +70,7 @@ func TestParse(t *testing.T) {
 }
 
 func FuzzParse(f *testing.F) {
-	for _, s := range []string{yamlBundle, jsonBundle, "", "{", "---", "id: x"} {
+	for _, s := range []string{yamlBundle, jsonBundle, "\xef\xbb\xbf" + jsonBundle, "", "{", "---", "id: x"} {
 		f.Add([]byte(s), "")
 	}
 	f.Fuzz(func(t *testing.T, data []byte, hint string) {
