@@ -226,3 +226,67 @@ func TestCredentialsNeverLeak(t *testing.T) {
 		t.Error("expected something in the log")
 	}
 }
+
+// AUD-03: percent-encoded passwords in bundle URLs never leak in errors or logs.
+func TestCredentialsNeverLeakEncoded(t *testing.T) {
+	for name, tc := range map[string]struct {
+		encoded string
+		forbid  []string
+	}{
+		"at sign":   {"p%40ss", []string{"p%40ss", "p@ss"}},
+		"lowercase": {"p%2fss", []string{"p%2fss", "p%2Fss", "p/ss"}},
+		"colon":     {"a%3Ab", []string{"a%3Ab", "a%3ab", "a:b"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var buf bytes.Buffer
+			log := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			rawURL := "http://user:" + tc.encoded + "@127.0.0.1:1/b.yaml"
+			_, err := Load(t.Context(), rawURL, WithLogger(log))
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			for _, bad := range tc.forbid {
+				if strings.Contains(err.Error(), bad) || strings.Contains(buf.String(), bad) {
+					t.Fatalf("http leak of %q:\nerror: %v\nlog: %s", bad, err, buf.String())
+				}
+			}
+			// A Source that embeds u.String() directly in its error must also be scrubbed.
+			buf.Reset()
+			src := &fakeSource{err: errors.New("dial " + strings.Replace(rawURL, "http://", "mine://", 1) + " failed")}
+			if u, _ := url.Parse(strings.Replace(rawURL, "http://", "mine://", 1)); u != nil {
+				src.err = errors.New("dial " + u.String() + " failed")
+			}
+			_, err = Load(t.Context(), strings.Replace(rawURL, "http://", "mine://", 1), WithSource(src, "mine"), WithLogger(log))
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			for _, bad := range tc.forbid {
+				if strings.Contains(err.Error(), bad) || strings.Contains(buf.String(), bad) {
+					t.Fatalf("source leak of %q:\nerror: %v\nlog: %s", bad, err, buf.String())
+				}
+			}
+		})
+	}
+}
+
+func FuzzScrub(f *testing.F) {
+	for _, pw := range []string{"s3cret", "p@ss", "p/ss", "a:b?c#d%e"} {
+		f.Add(pw)
+	}
+	f.Fuzz(func(t *testing.T, pw string) {
+		if len(pw) < 4 {
+			return
+		}
+		u := &url.URL{Scheme: "http", User: url.UserPassword("alice", pw), Host: "127.0.0.1:1", Path: "/b.yaml"}
+		raw := errors.New("Get \"" + u.String() + "\": failed with " + pw)
+		got := scrub(raw, u).Error()
+		if strings.Contains(got, pw) {
+			t.Errorf("decoded password %q leaked in %q", pw, got)
+		}
+		if enc, _ := u.User.Password(); enc != "" {
+			if rawUser := u.User.String(); strings.Contains(got, rawUser+"@") {
+				t.Errorf("encoded userinfo %q leaked in %q", rawUser, got)
+			}
+		}
+	})
+}
