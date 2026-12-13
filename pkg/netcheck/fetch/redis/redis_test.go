@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dihedron/netcheck/v2/pkg/netcheck/fetch"
+	goredis "github.com/redis/go-redis/v9"
 	"go.uber.org/goleak"
 )
 
@@ -98,5 +99,35 @@ func TestDeadline(t *testing.T) {
 	l := silentListener(t)
 	if _, err := fetch.Load(ctx, "redis://"+l+"?key=k", fetch.WithSource(Source(), "redis")); err == nil {
 		t.Fatal("expected a timeout")
+	}
+}
+
+// AUD-10: Fetch must bound the bytes read from Redis to maxSize+1 so an
+// oversized key is never transferred or allocated in full.
+func TestSourceBoundsTransferToMaxSize(t *testing.T) {
+	huge := strings.Repeat("a", 100<<10)
+	addr, _ := fakeRedis(t, map[string]string{"huge": huge, "empty": ""})
+
+	uHuge, _ := url.Parse("redis://" + addr + "?key=huge")
+	data, _, err := Source().Fetch(t.Context(), uHuge, 64)
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	if len(data) > 65 {
+		t.Fatalf("Fetch read %d bytes for maxSize=64, want at most 65", len(data))
+	}
+
+	if _, err := fetch.Load(t.Context(), uHuge.String(), fetch.WithSource(Source(), "redis"), fetch.WithMaxSize(64)); err == nil || !strings.Contains(err.Error(), "larger") {
+		t.Fatalf("Load oversize: got %v, want size error", err)
+	}
+
+	// Missing key still returns redis.Nil, while an existing empty key returns empty bytes.
+	uMissing, _ := url.Parse("redis://" + addr + "?key=missing")
+	if _, _, err := Source().Fetch(t.Context(), uMissing, 64); err == nil || !strings.Contains(err.Error(), goredis.Nil.Error()) {
+		t.Fatalf("missing key: got %v, want %v", err, goredis.Nil)
+	}
+	uEmpty, _ := url.Parse("redis://" + addr + "?key=empty")
+	if got, _, err := Source().Fetch(t.Context(), uEmpty, 64); err != nil || len(got) != 0 {
+		t.Fatalf("empty key: got %q %v", got, err)
 	}
 }

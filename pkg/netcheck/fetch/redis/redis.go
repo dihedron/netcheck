@@ -31,16 +31,33 @@ func Source(opts ...Option) fetch.Source { return source{opts} }
 
 type source struct{ opts []Option }
 
-func (s source) Fetch(ctx context.Context, u *url.URL, _ int64) ([]byte, fetch.Format, error) {
+func (s source) Fetch(ctx context.Context, u *url.URL, maxSize int64) ([]byte, fetch.Format, error) {
 	opts, key, err := options(u, s.opts)
 	if err != nil {
 		return nil, fetch.Unknown, err
 	}
 	client := goredis.NewClient(opts)
 	defer func() { _ = client.Close() }()
-	value, err := client.Get(ctx, key).Result()
-	if err != nil {
-		return nil, fetch.Unknown, fmt.Errorf("reading key %q: %w", key, err)
+	var value string
+	if maxSize > 0 {
+		value, err = client.GetRange(ctx, key, 0, maxSize).Result()
+		if err != nil {
+			return nil, fetch.Unknown, fmt.Errorf("reading key %q: %w", key, err)
+		}
+		if value == "" {
+			n, existsErr := client.Exists(ctx, key).Result()
+			if existsErr != nil {
+				return nil, fetch.Unknown, fmt.Errorf("reading key %q: %w", key, existsErr)
+			}
+			if n == 0 {
+				return nil, fetch.Unknown, fmt.Errorf("reading key %q: %w", key, goredis.Nil)
+			}
+		}
+	} else {
+		value, err = client.Get(ctx, key).Result()
+		if err != nil {
+			return nil, fetch.Unknown, fmt.Errorf("reading key %q: %w", key, err)
+		}
 	}
 	return []byte(value), fetch.Unknown, nil
 }
