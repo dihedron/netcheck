@@ -34,7 +34,7 @@ func (runner) Run(ctx context.Context, c netcheck.Check, _ netcheck.Defaults) (n
 	if c.Hooks != nil {
 		h = *c.Hooks
 	}
-	own := h.AfterConnect
+	own := netcheck.EffectiveHooks(ctx, c).AfterConnect
 	h.AfterConnect = func(ctx context.Context, conn net.Conn) error {
 		if err := negotiate(conn); err != nil {
 			return err

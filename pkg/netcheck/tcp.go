@@ -22,7 +22,7 @@ func (r tcpRunner) Run(ctx context.Context, c Check, _ Defaults) (Detail, error)
 	}
 	defer func() { _ = conn.Close() }()
 	detail := Detail{Remote: conn.RemoteAddr().String()}
-	if err := afterConnect(ctx, effectiveHooks(ctx, c), conn); err != nil {
+	if err := afterConnect(ctx, EffectiveHooks(ctx, c), conn); err != nil {
 		return detail, fmt.Errorf("after connecting to %s: %w", target, err)
 	}
 	return detail, nil

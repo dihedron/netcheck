@@ -37,7 +37,7 @@ func tlsHandshake(ctx context.Context, dialer *net.Dialer, p Protocol, c Check) 
 		return Detail{}, err
 	}
 	host, _, _ := net.SplitHostPort(target)
-	h := effectiveHooks(ctx, c)
+	h := EffectiveHooks(ctx, c)
 	cfg := tlsConfig(c.TLS, host)
 	var leaf *x509.Certificate
 	custom := h.VerifyCertificate != nil
