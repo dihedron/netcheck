@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"path"
+	"path/filepath"
 	"strings"
 	"text/template"
 
@@ -120,7 +120,7 @@ func writeTemplate(w io.Writer, data any, templ string) error {
 	for k, v := range sprig.FuncMap() {
 		functions[k] = v
 	}
-	tmpl, err := template.New(path.Base(templ)).Funcs(functions).ParseFiles(templ)
+	tmpl, err := template.New(filepath.Base(templ)).Funcs(functions).ParseFiles(templ)
 	if err != nil {
 		return fmt.Errorf("parsing template file %s: %w", templ, err)
 	}

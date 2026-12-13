@@ -7,7 +7,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
-	"path"
+	"path/filepath"
 	"runtime/debug"
 
 	"github.com/joho/godotenv"
@@ -73,7 +73,7 @@ var (
 
 func init() {
 	if Name == "" {
-		Name = path.Base(os.Args[0])
+		Name = filepath.Base(os.Args[0])
 	}
 
 	bi, ok := debug.ReadBuildInfo()
@@ -97,7 +97,7 @@ func init() {
 func Print(writer io.Writer) {
 	_, _ = fmt.Fprintf(writer,
 		"\n  %s v%s.%s.%s (%s - %s/%s) - %s - %s\n\n",
-		path.Base(os.Args[0]),
+		filepath.Base(os.Args[0]),
 		VersionMajor,
 		VersionMinor,
 		VersionPatch,
