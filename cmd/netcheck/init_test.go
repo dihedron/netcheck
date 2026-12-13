@@ -123,3 +123,21 @@ func TestMalformedDotEnvIsNotQuoted(t *testing.T) {
 		t.Errorf("no report of the failure: %s", out)
 	}
 }
+
+// AUD-09: envName derives the binary name using OS path rules and strips a
+// Windows .exe suffix.
+func TestEnvName(t *testing.T) {
+	saved := os.Args
+	t.Cleanup(func() { os.Args = saved })
+	for _, tc := range []struct{ arg0, want string }{
+		{"/usr/bin/netcheck", "NETCHECK_LOG_LEVEL"},
+		{"/usr/bin/my-app", "MY_APP_LOG_LEVEL"},
+		{"netcheck.exe", "NETCHECK_LOG_LEVEL"},
+		{"/bin/NETCHECK.EXE", "NETCHECK_LOG_LEVEL"},
+	} {
+		os.Args = []string{tc.arg0}
+		if got := envName("LOG_LEVEL"); got != tc.want {
+			t.Errorf("arg0=%q: got %q, want %q", tc.arg0, got, tc.want)
+		}
+	}
+}

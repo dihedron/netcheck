@@ -5,7 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"path"
+	"path/filepath"
 	"runtime"
 	"runtime/pprof"
 	"strings"
@@ -19,10 +19,11 @@ var (
 )
 
 // envName returns the name of the environment variable that carries the
-// given setting for this binary: for the binary "my-app" and the setting
-// "LOG_LEVEL" it is "MY_APP_LOG_LEVEL".
+// given setting for this binary: for the binary "my-app" (or "my-app.exe") and
+// the setting "LOG_LEVEL" it is "MY_APP_LOG_LEVEL".
 func envName(setting string) string {
-	return strings.ReplaceAll(strings.ToUpper(path.Base(os.Args[0])), "-", "_") + "_" + setting
+	base := strings.TrimSuffix(strings.ToUpper(filepath.Base(os.Args[0])), ".EXE")
+	return strings.ReplaceAll(base, "-", "_") + "_" + setting
 }
 
 // init sets up logging and profiling when the program starts; see setup.
@@ -82,9 +83,9 @@ func setup() {
 		case "stdout", "output", "out", "o":
 			writer = os.Stdout
 		case "file":
-			filename := fmt.Sprintf("%s-%d.log", path.Base(os.Args[0]), os.Getpid())
+			filename := fmt.Sprintf("%s-%d.log", filepath.Base(os.Args[0]), os.Getpid())
 			var err error
-			writer, err = os.Create(path.Clean(filename))
+			writer, err = os.Create(filepath.Clean(filename))
 			if err != nil {
 				writer = os.Stderr
 			}
@@ -107,7 +108,7 @@ func setup() {
 
 	// check if CPU profiling should be enabled
 	if filename, ok := os.LookupEnv(envName("CPU_PROFILE")); ok && filename != "" {
-		f, err := os.Create(path.Clean(filename))
+		f, err := os.Create(filepath.Clean(filename))
 		if err != nil {
 			slog.Error("could not create CPU profile", "error", err)
 		} else {
@@ -120,7 +121,7 @@ func setup() {
 
 	// check if memory profiling should be enabled
 	if filename, ok := os.LookupEnv(envName("MEM_PROFILE")); ok && filename != "" {
-		f, err := os.Create(path.Clean(filename))
+		f, err := os.Create(filepath.Clean(filename))
 		if err != nil {
 			slog.Error("could not create memory profile", "error", err)
 		} else {
