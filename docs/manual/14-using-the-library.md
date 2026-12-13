@@ -36,7 +36,7 @@ report, err := netcheck.Run(ctx, bundle)
 | `WithLimits(l)` | Replaces the bounds `Validate` enforces (`DefaultLimits`: 10 attempts, 5 min, 256 workers, 1,000 checks) |
 | `WithLogger(l)` | Where the library logs; by default nowhere |
 | `WithRunner(p, r)` | Registers the `Runner` of a protocol, replacing a built-in one; see `ExampleWithRunner` |
-| `WithHTTPClient(h)` | The client of http and https checks; never modified, copied when a check needs its own transport |
+| `WithHTTPClient(h)` | The client of http and https checks; never modified, copied when a check needs its own transport. For `verified`, netcheck must see the client's TLS configuration: its transport is an `*http.Transport` or has a method `TLSClientConfig() *tls.Config`; with any other transport (a tracing wrapper, a custom `RoundTripper`) an https check reports `verified: false` |
 | `WithSSOClient(h)` | The client of checks with `sso: true` (chapter 15) |
 | `WithAllowedNetworks(p...)` | Only connect inside these networks |
 | `WithDeniedNetworks(p...)` | Never connect inside these networks; wins over the allowed ones; see `ExampleWithDeniedNetworks` |

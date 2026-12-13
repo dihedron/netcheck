@@ -1,7 +1,7 @@
 # Repository Quality Audit (2026-12) and Must-Fix Remediation Spec
 
 - **Version:** 0.3 (2026-12-13)
-- **Status:** Must-fix wave (`AUD-01` to `AUD-11`) implemented on 11 separate branches off `chore/deps-2026-12` and merged together through `integrate/audit-must-fix`. Review follow-ups (open): SPIRE drops a run-level `VerifyCertificate` (AUD-05); AUD-08 duplicates AUD-07's `interruptOnCancel`; AUD-11 reads `TLSClientConfig` by reflection instead of the planned SSO wrapper, and the manual should note `verified: false` for opaque transports
+- **Status:** Must-fix wave (`AUD-01` to `AUD-11`) implemented on 11 separate branches off `chore/deps-2026-12` and merged together through `integrate/audit-must-fix`. Review follow-ups (open): SPIRE drops a run-level `VerifyCertificate` (AUD-05); AUD-08 duplicate helper and AUD-11 reflection and manual note fixed on `fix/audit-followups-08-11`
 - **Scope:** Full repository audit (`AUD-01` to `AUD-20`); this spec covers the **Must fix** wave (`AUD-01` to `AUD-11`)
 - **Branching:** One branch per finding, named `fix/<ID>-<slug>` (e.g. `fix/AUD-01-http-before-connect`), branched cleanly from `chore/deps-2026-12` (after updating Go 1.27.5, modules, and workflows)
 
@@ -163,6 +163,7 @@ Each finding gets its own branch `fix/AUD-XX-<slug>`, written TDD-first (AGENTS.
 #### `AUD-08` — `fix/AUD-08-udp-timeout-false-pass`
 - **Files:** `pkg/netcheck/tcp.go`, `pkg/netcheck/ssh_udp_icmp_test.go`
 - **Design:** In `udpRunner.Run`, wire `interruptOnCancel(ctx, conn)` (from `AUD-07`, or local helper if branched independently from `main`), and in the `errorsAsTimeout(err, &ne)` branch return `detail, ctx.Err()` whenever `ctx.Err() != nil`.
+- *Review follow-up (`fix/audit-followups-08-11`):* the merged branch carried its own copy of the helper; `udpRunner.Run` now calls `interruptOnCancel`.
 - **Tests first:**
   - Silent open UDP socket with `Timeout: 30ms` and `UDPGrace: 200ms` fails with `context.DeadlineExceeded`.
   - Silent open UDP socket with `Timeout: 5s` and `UDPGrace: 2s` cancelled after 50ms returns `Skipped` / `context.Canceled` promptly.
@@ -184,6 +185,7 @@ Each finding gets its own branch `fix/AUD-XX-<slug>`, written TDD-first (AGENTS.
   - If `c.TLS != nil`, return `!c.TLS.InsecureSkipVerify`.
   - Inspect `client.Transport`: if `nil`, return `true` (`http.DefaultTransport` verifies); if `*http.Transport`, return `t.TLSClientConfig == nil || !t.TLSClientConfig.InsecureSkipVerify`; if it implements `interface{ TLSClientConfig() *tls.Config }`, inspect that config; otherwise return `false` (unknown transport cannot prove verification).
   - In `pkg/netcheck/sso/sso.go`, wrap `*spnego.Transport` in a thin unexported struct exposing `TLSClientConfig() *tls.Config` (zero new dependencies; keeps `TestImportAllowList` clean).
+  - *Review follow-up (`fix/audit-followups-08-11`):* the first implementation read the field by reflection instead; replaced by the wrapper above (`sso.transport`), and the reflection branch removed from `transportTLSConfig`. **Maintenance:** whenever `go-spnego` is updated, check that `spnego.Transport` still embeds `http.Transport` and that its `TLSClientConfig` field is still the configuration its requests use (note on `sso.transport`; `TestClientExposesItsTLSConfig` guards the wiring).
 - **Tests first:**
   - `WithHTTPClient` whose `*http.Transport` has `InsecureSkipVerify: true` and `c.TLS == nil` reports `Detail.TLS.Verified == false`.
   - `WithSSOClient(sso.Client(sso.WithTLSConfig(&tls.Config{InsecureSkipVerify: true})))` against an `httptest.NewTLSServer` reports `Detail.TLS.Verified == false` (and `true` when verified with a trusted `RootCAs`).

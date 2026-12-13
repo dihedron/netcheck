@@ -243,7 +243,17 @@ func TestHTTPClonedTransportDoesNotLeakKeepAlives(t *testing.T) {
 	}
 }
 
-// embeddedTransport mirrors *spnego.Transport by embedding http.Transport.
+// configuredTransport exposes its TLS configuration through TLSClientConfig(),
+// as the sso package's transport does.
+type configuredTransport struct{ t *http.Transport }
+
+func (c configuredTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	return c.t.RoundTrip(r)
+}
+func (c configuredTransport) TLSClientConfig() *tls.Config { return c.t.TLSClientConfig }
+
+// embeddedTransport embeds http.Transport without exposing TLSClientConfig():
+// its verification cannot be known without reflection, so it reports false.
 type embeddedTransport struct {
 	http.Transport
 }
@@ -268,23 +278,33 @@ func TestHTTPSTLSFactsReflectsClientTransport(t *testing.T) {
 		t.Errorf("insecure custom *http.Transport: got Verified=%v, want false", r.Detail.TLS)
 	}
 
-	// 2. Embedded transport (like *spnego.Transport) on SSO client: insecure -> false, trusted -> true
-	embInsecure := &embeddedTransport{Transport: *http.DefaultTransport.(*http.Transport).Clone()}    //nolint:govet // fresh clone
-	embInsecure.TLSClientConfig = &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12} //nolint:gosec // test
-	defer embInsecure.CloseIdleConnections()
-	r = RunCheck(t.Context(), Check{Address: host, Protocol: HTTPS, Retries: 1, SSO: true}, WithSSOClient(&http.Client{Transport: embInsecure}))
+	// 2. A transport exposing TLSClientConfig() (like the sso package's): insecure -> false, trusted -> true
+	confInsecure := configuredTransport{http.DefaultTransport.(*http.Transport).Clone()}
+	confInsecure.t.TLSClientConfig = &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12} //nolint:gosec // test
+	defer confInsecure.t.CloseIdleConnections()
+	r = RunCheck(t.Context(), Check{Address: host, Protocol: HTTPS, Retries: 1, SSO: true}, WithSSOClient(&http.Client{Transport: confInsecure}))
 	wantPassed(t, r)
 	if r.Detail.TLS == nil || r.Detail.TLS.Verified {
-		t.Errorf("insecure embedded SSO transport: got Verified=%v, want false", r.Detail.TLS)
+		t.Errorf("insecure configured SSO transport: got Verified=%v, want false", r.Detail.TLS)
 	}
 
-	embTrusted := &embeddedTransport{Transport: *http.DefaultTransport.(*http.Transport).Clone()} //nolint:govet // fresh clone
-	embTrusted.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
-	defer embTrusted.CloseIdleConnections()
-	r = RunCheck(t.Context(), Check{Address: host, Protocol: HTTPS, Retries: 1, SSO: true}, WithSSOClient(&http.Client{Transport: embTrusted}))
+	confTrusted := configuredTransport{http.DefaultTransport.(*http.Transport).Clone()}
+	confTrusted.t.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	defer confTrusted.t.CloseIdleConnections()
+	r = RunCheck(t.Context(), Check{Address: host, Protocol: HTTPS, Retries: 1, SSO: true}, WithSSOClient(&http.Client{Transport: confTrusted}))
 	wantPassed(t, r)
 	if r.Detail.TLS == nil || !r.Detail.TLS.Verified {
-		t.Errorf("trusted embedded SSO transport: got Verified=%v, want true", r.Detail.TLS)
+		t.Errorf("trusted configured SSO transport: got Verified=%v, want true", r.Detail.TLS)
+	}
+
+	// An embedded http.Transport without TLSClientConfig() cannot be inspected: false, even when it verified
+	emb := &embeddedTransport{Transport: *http.DefaultTransport.(*http.Transport).Clone()} //nolint:govet // fresh clone
+	emb.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	defer emb.CloseIdleConnections()
+	r = RunCheck(t.Context(), Check{Address: host, Protocol: HTTPS, Retries: 1, SSO: true}, WithSSOClient(&http.Client{Transport: emb}))
+	wantPassed(t, r)
+	if r.Detail.TLS == nil || r.Detail.TLS.Verified {
+		t.Errorf("embedded transport without TLSClientConfig(): got Verified=%v, want false", r.Detail.TLS)
 	}
 
 	// 3. Opaque RoundTripper whose verification cannot be inspected -> Verified: false
