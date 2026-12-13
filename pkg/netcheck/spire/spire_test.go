@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"net/url"
 	"os"
@@ -173,4 +174,59 @@ func contains(l []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// AUD-05 follow-up: VerifySVID runs after the SVID verification, with the
+// verified ID; the check's hook replaces the run's; it can only refuse.
+func TestSPIREVerifySVID(t *testing.T) {
+	a, other := newAuthority(t), newAuthority(t)
+	addr := serve(t, a.svid(t, id, time.Now().Add(time.Hour)))
+	runner := netcheck.WithRunner(netcheck.SPIRE, Runner(trusting(a)))
+	check := func(h *netcheck.Hooks) netcheck.Check {
+		return netcheck.Check{Address: addr, Protocol: netcheck.SPIRE, Retries: 1, Timeout: netcheck.Duration(3 * time.Second), Hooks: h}
+	}
+
+	var gotID string
+	var gotLeaf bool
+	record := func(id string, chain []*x509.Certificate) error {
+		gotID, gotLeaf = id, len(chain) > 0 && len(chain[0].URIs) > 0
+		return nil
+	}
+	r := netcheck.RunCheck(context.Background(), check(nil), runner, netcheck.WithHooks(netcheck.Hooks{VerifySVID: record}))
+	if r.Status != netcheck.Passed || gotID != id || !gotLeaf {
+		t.Fatalf("run-level hook: %s %v, id %q, leaf %v", r.Status, r.Err, gotID, gotLeaf)
+	}
+	if f := r.Detail.TLS; f == nil || !f.Verified {
+		t.Errorf("facts after an accepting hook: %+v", f)
+	}
+
+	refuse := func(string, []*x509.Certificate) error { return errors.New("not this workload") }
+	r = netcheck.RunCheck(context.Background(), check(nil), runner, netcheck.WithHooks(netcheck.Hooks{VerifySVID: refuse}))
+	if r.Status != netcheck.Failed || !strings.Contains(r.Err.Error(), "not this workload") {
+		t.Fatalf("refusing run-level hook: %s %v", r.Status, r.Err)
+	}
+	if r.Detail.TLS != nil && r.Detail.TLS.Verified {
+		t.Errorf("refused, yet verified: %+v", r.Detail.TLS)
+	}
+
+	// the check's hook replaces the run's
+	r = netcheck.RunCheck(context.Background(), check(&netcheck.Hooks{VerifySVID: record}), runner, netcheck.WithHooks(netcheck.Hooks{VerifySVID: refuse}))
+	if r.Status != netcheck.Passed {
+		t.Fatalf("check-level hook over a refusing run-level one: %s %v", r.Status, r.Err)
+	}
+
+	// a panic fails the check
+	boom := func(string, []*x509.Certificate) error { panic("boom") }
+	r = netcheck.RunCheck(context.Background(), check(&netcheck.Hooks{VerifySVID: boom}), runner)
+	if r.Status != netcheck.Failed || !strings.Contains(r.Err.Error(), "VerifySVID hook panic") {
+		t.Fatalf("panicking hook: %s %v", r.Status, r.Err)
+	}
+
+	// never called when the SVID verification fails: it cannot accept what the bundle refused
+	called := false
+	spy := func(string, []*x509.Certificate) error { called = true; return nil }
+	r = netcheck.RunCheck(context.Background(), check(&netcheck.Hooks{VerifySVID: spy}), netcheck.WithRunner(netcheck.SPIRE, Runner(trusting(other))))
+	if r.Status != netcheck.Failed || called {
+		t.Fatalf("untrusted SVID: %s %v, hook called %v", r.Status, r.Err, called)
+	}
 }

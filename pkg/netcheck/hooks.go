@@ -14,8 +14,8 @@ import (
 // the default behaviour. Hooks are code: they are set through the API (WithHooks
 // for a run, Check.Hooks for one check) and never read from a bundle file.
 //
-// For AfterConnect, VerifyCertificate and AfterHandshake the check's field
-// replaces the run's. BeforeConnect is a veto: the networks limits, the run's
+// For AfterConnect, VerifyCertificate, VerifySVID and AfterHandshake the
+// check's field replaces the run's. BeforeConnect is a veto: the networks limits, the run's
 // hook and the check's hook all run, and any of them can refuse; none can lift
 // a limit.
 //
@@ -33,8 +33,15 @@ type Hooks struct {
 	AfterConnect func(ctx context.Context, conn net.Conn) error
 	// VerifyCertificate replaces the verification of the server's chain, leaf
 	// first. The facts of the check say Verified only when it accepted, and
-	// Verifier "custom". Honoured by tls and postgresql.
+	// Verifier "custom". Honoured by tls and postgresql; a spire check
+	// verifies the server's SVID itself, so it does not apply there, not even
+	// when set for the whole run: use VerifySVID.
 	VerifyCertificate func(chain []*x509.Certificate) error
+	// VerifySVID is called once the server's X509-SVID has been verified
+	// against the trust bundle (and spiffe_id, when set), with its SPIFFE ID
+	// and the chain, leaf first. It adds to that verification and never
+	// replaces it: an error fails the check. Honoured by spire.
+	VerifySVID func(id string, chain []*x509.Certificate) error
 	// AfterHandshake is called when the handshake is done and the chain
 	// accepted; an error fails the check. Honoured by tls, postgresql and spire.
 	AfterHandshake func(ctx context.Context, state tls.ConnectionState) error
@@ -64,6 +71,9 @@ func EffectiveHooks(ctx context.Context, c Check) Hooks {
 		}
 		if o.VerifyCertificate != nil {
 			h.VerifyCertificate = o.VerifyCertificate
+		}
+		if o.VerifySVID != nil {
+			h.VerifySVID = o.VerifySVID
 		}
 		if o.AfterHandshake != nil {
 			h.AfterHandshake = o.AfterHandshake
@@ -118,17 +128,20 @@ func afterConnect(ctx context.Context, h Hooks, conn net.Conn) error {
 	return err
 }
 
+// honoured says which hooks a protocol's runner calls.
+type honoured struct{ connect, verifyCert, verifySVID, afterHandshake bool }
+
 // hooksHonoured says which hooks each protocol's runner calls.
-func hooksHonoured(p Protocol) (connect, verifyCert, afterHandshake bool) {
+func hooksHonoured(p Protocol) honoured {
 	switch p {
 	case TCP:
-		return true, false, false
+		return honoured{connect: true}
 	case TLS, PostgreSQL:
-		return true, true, true
+		return honoured{connect: true, verifyCert: true, afterHandshake: true}
 	case SPIRE:
-		return true, false, true
+		return honoured{connect: true, verifySVID: true, afterHandshake: true}
 	}
-	return false, false, false
+	return honoured{}
 }
 
 // validateHooks rejects the hooks a check sets that its protocol ignores.
@@ -140,14 +153,17 @@ func (c *Check) validateHooks() []error {
 	if c.Hooks == nil {
 		return errs
 	}
-	connect, verifyCert, afterHandshake := hooksHonoured(c.Protocol)
-	if c.Hooks.AfterConnect != nil && !connect {
+	ok := hooksHonoured(c.Protocol)
+	if c.Hooks.AfterConnect != nil && !ok.connect {
 		errs = append(errs, fmt.Errorf("hook AfterConnect does not apply to %s checks", c.Protocol))
 	}
-	if c.Hooks.VerifyCertificate != nil && !verifyCert {
+	if c.Hooks.VerifyCertificate != nil && !ok.verifyCert {
 		errs = append(errs, fmt.Errorf("hook VerifyCertificate does not apply to %s checks", c.Protocol))
 	}
-	if c.Hooks.AfterHandshake != nil && !afterHandshake {
+	if c.Hooks.VerifySVID != nil && !ok.verifySVID {
+		errs = append(errs, fmt.Errorf("hook VerifySVID does not apply to %s checks", c.Protocol))
+	}
+	if c.Hooks.AfterHandshake != nil && !ok.afterHandshake {
 		errs = append(errs, fmt.Errorf("hook AfterHandshake does not apply to %s checks", c.Protocol))
 	}
 	return errs
