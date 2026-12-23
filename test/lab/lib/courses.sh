@@ -18,11 +18,11 @@ courses_state() {
 }
 
 # lab_course COURSE [ARGS]: one of the lab's courses, with the settings of
-# lab.env, by LAB_SIDEREAL.
+# lab.env, by LAB_SIDERA.
 lab_course() {
 	local course="$1"
 	shift
-	(cd "$LAB_DIR" && "$LAB_SIDEREAL" course apply -o human "courses/$course" \
+	(cd "$LAB_DIR" && "$LAB_SIDERA" course apply -o human "courses/$course" \
 		-p project="$LAB_PROJECT" -p pool="$LAB_POOL" -p pool_driver="$LAB_POOL_DRIVER" -p storage="$LAB_STORAGE_SOURCE" \
 		-p image="$LAB_IMAGE" -p net_client="$LAB_NET_CLIENT" -p net_servers="$LAB_NET_SERVERS" \
 		-p subnet_client="$LAB_SUBNET_CLIENT" -p subnet_servers="$LAB_SUBNET_SERVERS" \
@@ -32,15 +32,15 @@ lab_course() {
 		-p fw_cpus="$LAB_FW_CPUS" -p fw_memory="$LAB_FW_MEMORY" "$@") || die "course $course failed"
 }
 
-# preflight_sidereal: the courses need sidereal 0.3.0 or later and its LXD
-# plugin, pinned in sidereal.lock.
-preflight_sidereal() {
+# preflight_sidera: the courses need sidera 0.3.0 or later and its LXD
+# plugin, pinned in sidera.lock.
+preflight_sidera() {
 	local have
-	have="$("$LAB_SIDEREAL" version 2>/dev/null | awk 'NF {print $2; exit}')" ||
-		die "sidereal not found ($LAB_SIDEREAL): install it, https://github.com/dihedron/sidereal"
+	have="$("$LAB_SIDERA" version 2>/dev/null | awk 'NF {print $2; exit}')" ||
+		die "sidera not found ($LAB_SIDERA): install it, https://github.com/dihedron/sidera"
 	have="${have#v}"
 	[[ "$have" == 0.0.0 || "$(printf '%s\n0.3.0\n' "$have" | sort -V | head -1)" == 0.3.0 ]] ||
-		die "sidereal $have: the lab needs 0.3.0 or later"
-	(cd "$LAB_DIR" && "$LAB_SIDEREAL" plugin list 2>/dev/null | grep -q '^lxd') ||
-		die "sidereal's LXD plugin does not answer: (cd test/lab && sidereal plugin install)"
+		die "sidera $have: the lab needs 0.3.0 or later"
+	(cd "$LAB_DIR" && "$LAB_SIDERA" plugin list 2>/dev/null | grep -q '^lxd') ||
+		die "sidera's LXD plugin does not answer: (cd test/lab && sidera plugin install)"
 }

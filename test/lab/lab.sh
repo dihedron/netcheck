@@ -77,7 +77,7 @@ main() {
 	preflight) preflight ;;
 	up)
 		preflight
-		preflight_sidereal
+		preflight_sidera
 		courses_state
 		section "Courses: networks, VMs, router, servers, client"
 		lab_course up.star -p pems="$(cd "$LAB_STATE_DIR/pki" && printf "%s " *.pem)"
