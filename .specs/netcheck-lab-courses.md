@@ -16,7 +16,7 @@ The course covers the host's LXD (pool, the networks `nclab` and `ncsrv`, projec
 | --- | --- | --- |
 | Tool | sidereal 0.3.0 or later and its LXD plugin 0.1.5, pinned in `test/lab/sidereal.lock` | 0.1.5 reports exec statuses 127 and 126 (§6) |
 | Reaching the VMs | `nc-fw` and `nc-servers` by SSH as `deploy` (cloud-init adds it, host keys read through LXD); `nc-client` through LXD (`lxd.exec`, `lxd.file_put`) | The client must have no sudo: the package under test must not depend on it |
-| Pool on the host | `LAB_STORAGE_SOURCE` names the pool's directory; `/data/netcheck-lab` on this host, through `lab.local.env` | The host's root file system is nearly full |
+| Pool on the host | `LAB_STORAGE_SOURCE` names the pool's directory; on this host a dataset of the ZFS pool of `/data` (`LAB_POOL_DRIVER=zfs`, `data/netcheck-lab`), through `lab.local.env` | The host's root file system is nearly full |
 | Consul | `file.download` of the pinned release, checked against its SHA-256, unpacked once per version | As before |
 | Secrets | The Kerberos passwords through `secret_env` and `lxd.file_put(secret_data = ...)` | No password in events |
 
