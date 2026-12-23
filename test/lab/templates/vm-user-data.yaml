@@ -1,0 +1,32 @@
+#cloud-config
+# A VM of the lab (.specs/netcheck-lab-courses.md): its packages; on nc-fw and
+# nc-servers the user deploy, whom the courses log in as; on nc-client the
+# user probe, and no deploy (nc-client has no sudo: the courses reach it
+# through LXD).
+package_update: true
+packages:
+{{- range .packages}}
+  - {{.}}
+{{- end}}
+users:
+  - default
+{{- if .key}}
+  - name: deploy
+    shell: /bin/bash
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    ssh_authorized_keys: ["{{.key}}"]
+{{- end}}
+{{- if .probe}}
+  - name: probe
+    shell: /bin/bash
+    lock_passwd: true
+{{- end}}
+{{- if .forward}}
+write_files:
+  - path: /etc/sysctl.d/90-lab-forward.conf
+    content: |
+      net.ipv4.ip_forward=1
+      net.ipv6.conf.all.forwarding=1
+runcmd:
+  - [ sysctl, --system ]
+{{- end}}

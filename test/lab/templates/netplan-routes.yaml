@@ -1,0 +1,7 @@
+network:
+  version: 2
+  ethernets:
+    enp5s0:
+      routes:
+        - {to: {{.dest}}, via: {{.via}}}
+        - {to: {{.dest6}}, via: "{{.via6}}"}

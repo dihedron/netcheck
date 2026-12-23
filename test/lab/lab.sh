@@ -9,7 +9,6 @@ REPO_DIR="$(cd "$LAB_DIR/../.." && pwd)"
 # shellcheck source=lib/common.sh
 source "$LAB_DIR/lib/common.sh"
 # shellcheck source=lib/lxd.sh
-source "$LAB_DIR/lib/lxd.sh"
 # shellcheck source=lib/vms.sh
 source "$LAB_DIR/lib/vms.sh"
 # shellcheck source=lib/servers.sh
@@ -18,6 +17,7 @@ source "$LAB_DIR/lib/servers.sh"
 source "$LAB_DIR/lib/deploy.sh"
 # shellcheck source=lib/soak.sh
 source "$LAB_DIR/lib/soak.sh"
+source "$LAB_DIR/lib/courses.sh"
 
 usage() {
 	cat <<'USAGE'
@@ -77,11 +77,10 @@ main() {
 	preflight) preflight ;;
 	up)
 		preflight
-		lxd_up
-		vms_up
-		fw_up
-		servers_up
-		client_up
+		preflight_sidera
+		courses_state
+		section "Courses: networks, VMs, router, servers, client"
+		lab_course up.star -p pems="$(cd "$LAB_STATE_DIR/pki" && printf "%s " *.pem)"
 		;;
 	deploy) deploy ;;
 	test) run_tests "$@" ;;
@@ -95,7 +94,7 @@ main() {
 		;;
 	down)
 		confirm "Destroy the netcheck lab (VMs, networks, project, pool)?" || die "not confirmed"
-		lxd_down
+		lab_course down.star -p destroy="$LAB_PROJECT"
 		;;
 	help | -h | --help) usage ;;
 	*)

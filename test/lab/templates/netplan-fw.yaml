@@ -1,0 +1,8 @@
+network:
+  version: 2
+  ethernets:
+    enp6s0:
+      dhcp4: false
+      dhcp6: false
+      accept-ra: false
+      addresses: [{{.ip}}/24, {{.ip6}}/64]
