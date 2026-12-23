@@ -1,0 +1,6 @@
+# The lab as a project of sidereal (.specs/netcheck-lab-courses.md): lab.sh makes
+# the key and the PKI in .state; the courses make the machines, and read
+# their host keys through LXD, so SSH trusts only those.
+ssh:
+  identities: [.state/id_ed25519]
+  known_hosts: [.state/known_hosts]

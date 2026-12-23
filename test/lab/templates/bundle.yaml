@@ -1,0 +1,6 @@
+id: from-http
+description: a bundle served by the lab's web server
+checks:
+  - name: web
+    protocol: http
+    address: nc-servers.lab/ok

@@ -1,0 +1,1 @@
+{"id": "from-http-json", "checks": [{"name": "web", "address": "nc-servers.lab:80", "protocol": "tcp"}]}
