@@ -76,7 +76,7 @@ jobs:
         run: go test -tags integration ./... -coverpkg=./... -coverprofile=coverage.txt
 
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           use_oidc: true
 
@@ -120,7 +120,7 @@ jobs:
 
       # reports only secrets it can verify as live, or cannot rule out
       - name: TruffleHog
-        uses: trufflesecurity/trufflehog@4ef51f69ca6347aaa76a5e64a87eac9c0c909f71 # v3.100.1
+        uses: trufflesecurity/trufflehog@3dc82c45120c916f3c5bbc5d56f4a75bbb70cb47 # v3.101.0
         with:
           base: ""
           head: ${{ github.ref_name }}
